@@ -3,6 +3,7 @@
 extern "C" {
 #endif
 #include "esp_err.h"
+#include <stdbool.h>
 
 typedef enum {
   APP_STATE_STARTUP,
@@ -46,7 +47,7 @@ esp_err_t app_state_machine_start(void);
 esp_err_t app_state_machine_post_event(const app_event_t *event);
 app_state_t app_state_machine_get_state(void);
 
-bool app_state_machine_is_setup_phase(void);
+bool app_state_machine_is_pre_connection_phase(void);
 
 #ifdef __cplusplus
 }

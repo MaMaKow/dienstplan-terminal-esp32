@@ -26,12 +26,14 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       current_state = APP_STATE_SOFTAP_EINRICHTUNG;
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_SOFTAP_EINRICHTUNG:
     if (event->type == APP_EVENT_SOFT_AP_STARTED) {
       current_state = APP_STATE_WLAN_VERBINDEN;
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_WLAN_VERBINDEN:
 
@@ -39,11 +41,11 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       current_state = APP_STATE_BEREIT_ZUR_REGISTRIERUNG;
       return ESP_OK;
     }
-
     if (event->type == APP_EVENT_WIFI_FAILED) {
       current_state = APP_STATE_FEHLER;
       return ESP_OK; // Oder soll hier ein Fehler ausgegeben werden?
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_BEREIT_ZUR_REGISTRIERUNG:
 
@@ -51,6 +53,7 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       current_state = APP_STATE_REGISTRIERUNG_LAEUFT;
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_REGISTRIERUNG_LAEUFT:
 
@@ -58,6 +61,7 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       current_state = APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND;
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND:
 
@@ -72,6 +76,7 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
                             // könnte in einen Kreis führen.
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_CREDENTIALS_SPEICHERN:
 
@@ -79,6 +84,7 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       current_state = APP_STATE_TOKEN_ABRUFEN;
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   case APP_STATE_TOKEN_ABRUFEN:
 
@@ -86,6 +92,7 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       current_state = APP_STATE_IDLE;
       return ESP_OK;
     }
+    return ESP_ERR_INVALID_STATE;
 
   default:
     return ESP_ERR_INVALID_STATE;
@@ -95,7 +102,17 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
 }
 app_state_t app_state_machine_get_state(void) { return current_state; }
 
-bool app_state_machine_is_setup_phase(void) {
+/**
+ * @brief True nur in den allerersten Zuständen vor dem STA-Verbindungsversuch.
+ *
+ * Wird von wifi_init() genutzt, um den AP einzurichten, und vom
+ * WIFI_EVENT_STA_DISCONNECTED-Handler, um Auto-Reconnect zu unterdrücken,
+ * bevor überhaupt Credentials vorhanden sind.
+ *
+ * ACHTUNG: NICHT mit der gesamten Provisionierungsphase verwechseln –
+ * die reicht bis APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND.
+ */
+bool app_state_machine_is_pre_connection_phase(void) {
   return current_state == APP_STATE_STARTUP ||
          current_state == APP_STATE_SOFTAP_EINRICHTUNG;
 }

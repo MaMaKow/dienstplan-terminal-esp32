@@ -17,7 +17,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     esp_wifi_connect();
   } else if (event_base == WIFI_EVENT &&
              event_id == WIFI_EVENT_STA_DISCONNECTED &&
-             !app_state_machine_is_setup_phase()) {
+             !app_state_machine_is_pre_connection_phase()) {
     ESP_LOGI(TAG, "WLAN getrennt. Neuverbinden...");
     esp_wifi_connect();
   } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
@@ -29,7 +29,7 @@ void wifi_init(void) {
   esp_netif_init();
   esp_event_loop_create_default();
   esp_netif_create_default_wifi_sta();
-  if (app_state_machine_is_setup_phase()) {
+  if (app_state_machine_is_pre_connection_phase()) {
     esp_netif_create_default_wifi_ap();
   }
 
@@ -49,7 +49,7 @@ void wifi_init(void) {
               .password = WIFI_PASS,
           },
   };
-  if (app_state_machine_is_setup_phase()) {
+  if (app_state_machine_is_pre_connection_phase()) {
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
 

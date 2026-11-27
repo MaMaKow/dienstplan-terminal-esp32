@@ -16,6 +16,7 @@
 #include "http_manager.h"
 #include "nfc_reader.h"
 #include "secrets.h"
+#include "provisioning_webserver.h"
 #include "soc/gpio_num.h"
 #include "time_manager.h"
 #include "wifi_manager.h"
@@ -156,6 +157,7 @@ extern "C" void app_main(void) {
   wifi_init();
 
   ESP_ERROR_CHECK(http_manager_start());
+  ESP_ERROR_CHECK(provisioning_webserver_start());
   // etwas warten bis WLAN steht
   vTaskDelay(pdMS_TO_TICKS(5000));
   ESP_LOGI(TAG, "Buzzer init:");

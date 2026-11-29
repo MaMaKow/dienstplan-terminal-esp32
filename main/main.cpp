@@ -15,9 +15,10 @@
 #include "epaper_manager.h"
 #include "http_manager.h"
 #include "nfc_reader.h"
-#include "secrets.h"
 #include "provisioning_webserver.h"
+#include "secrets.h"
 #include "soc/gpio_num.h"
+#include "softap_config.h"
 #include "time_manager.h"
 #include "wifi_manager.h"
 
@@ -158,6 +159,14 @@ extern "C" void app_main(void) {
 
   ESP_ERROR_CHECK(http_manager_start());
   ESP_ERROR_CHECK(provisioning_webserver_start());
+  if (app_state_machine_get_state() == APP_STATE_BEREIT_ZUR_REGISTRIERUNG) {
+
+    char ap_ssid[33] = {0}; /* max. 32 Zeichen + '\0' */
+    char ap_pass[65] = {0}; /* max. 64 Zeichen + '\0' */
+    esp_err_t err = softap_config_get_credentials(ap_ssid, sizeof(ap_ssid),
+                                                  ap_pass, sizeof(ap_pass));
+  }
+
   // etwas warten bis WLAN steht
   vTaskDelay(pdMS_TO_TICKS(5000));
   ESP_LOGI(TAG, "Buzzer init:");

@@ -1,5 +1,7 @@
 #include "driver/gpio.h"
+#include "esp_err.h"
 #include "esp_log.h"
+#include "fonts.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/projdefs.h"
 #include "freertos/task.h"
@@ -15,6 +17,7 @@
 #include "epaper_manager.h"
 #include "http_manager.h"
 #include "nfc_reader.h"
+#include "nvs_config.h"
 #include "provisioning_webserver.h"
 #include "secrets.h"
 #include "soc/gpio_num.h"
@@ -107,29 +110,63 @@ static void ui_display_task(void *pvParameters) {
   nfc_event_t event;
   char uid_text[9];
   esp_err_t last_wait_error = ESP_OK;
+  app_state_t last_drawn_state = (app_state_t)-1;
 
   ESP_LOGI(TAG, "UI-Anzeige-Task gestartet; wartet auf NFC-Ereignisse");
+
   while (true) {
-    esp_err_t err = nfc_reader_wait_for_uid(&event, portMAX_DELAY);
-    if (err == ESP_OK) {
-      last_wait_error = ESP_OK;
-      snprintf(uid_text, sizeof(uid_text), "%02X%02X%02X%02X", event.uid[0],
-               event.uid[1], event.uid[2], event.uid[3]);
-      epd_lock();
-      epd_clear(EPD_WHITE);
-      epd_draw_string(10, 8, "NFC Lesetest", &Font16, EPD_BLACK);
-      epd_draw_string(10, 50, "UID:", &Font12, EPD_BLACK);
-      epd_draw_string(10, 72, uid_text, &Font24, EPD_BLACK);
-      epd_display();
-      epd_unlock();
-    } else {
-      if (err != last_wait_error) {
-        ESP_LOGE(TAG, "Warten auf NFC-UID fehlgeschlagen: %s",
-                 esp_err_to_name(err));
-        last_wait_error = err;
+    app_state_t state = app_state_machine_get_state();
+
+    if (state == APP_STATE_WARTE_AUF_WIFI_CONFIG) {
+      if (last_drawn_state != APP_STATE_WARTE_AUF_WIFI_CONFIG) {
+        char ap_ssid[SOFTAP_SSID_BUF_SIZE] = {0};
+        char ap_pass[SOFTAP_PASSPHRASE_BUF_SIZE] = {0};
+        esp_err_t err = softap_config_get_credentials(ap_ssid, sizeof(ap_ssid),
+                                                      ap_pass, sizeof(ap_pass));
+        if (err == ESP_OK) {
+          epd_lock();
+          epd_clear(EPD_WHITE);
+          epd_draw_string(10, 8, "WLAN SSID:", &Font12, EPD_BLACK);
+          epd_draw_string(10, 22, ap_ssid, &Font16, EPD_BLACK);
+          epd_draw_string(10, 40, "WLAN Passphrase:", &Font12, EPD_BLACK);
+          epd_draw_string(10, 54, ap_pass, &Font16, EPD_BLACK);
+          epd_display();
+          epd_unlock();
+          last_drawn_state = APP_STATE_WARTE_AUF_WIFI_CONFIG;
+        }
       }
-      vTaskDelay(pdMS_TO_TICKS(1000));
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
     }
+    if (state == APP_STATE_IDLE) {
+      esp_err_t err = nfc_reader_wait_for_uid(&event, pdMS_TO_TICKS(500));
+      if (err == ESP_OK) {
+        last_wait_error = ESP_OK;
+        snprintf(uid_text, sizeof(uid_text), "%02X%02X%02X%02X", event.uid[0],
+                 event.uid[1], event.uid[2], event.uid[3]);
+        epd_lock();
+        epd_clear(EPD_WHITE);
+        epd_draw_string(10, 8, "NFC Lesetest", &Font16, EPD_BLACK);
+        epd_draw_string(10, 50, "UID:", &Font12, EPD_BLACK);
+        epd_draw_string(10, 72, uid_text, &Font24, EPD_BLACK);
+        epd_display();
+        epd_unlock();
+        last_drawn_state = APP_STATE_IDLE;
+      } else if (err == ESP_ERR_TIMEOUT) {
+        continue;
+      } else {
+        if (err != last_wait_error) {
+          ESP_LOGE(TAG, "Warten auf NFC-UID fehlgeschlagen: %s",
+                   esp_err_to_name(err));
+          last_wait_error = err;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+      }
+      continue;
+    }
+
+    last_drawn_state = state;
+    vTaskDelay(pdMS_TO_TICKS(200));
   }
 }
 
@@ -139,13 +176,13 @@ static void ui_display_task(void *pvParameters) {
 
 extern "C" void app_main(void) {
   ESP_LOGI(TAG, "App gestartet!");
+  app_state_machine_start(); // muss vor wifi_init() laufen
+  ESP_ERROR_CHECK(nvs_config_init());
   extern const char dev_ca_pem_start[] asm("_binary_dev_ca_pem_start");
   extern const char dev_ca_pem_end[] asm("_binary_dev_ca_pem_end");
   ESP_LOGI(TAG, "Embedded CA length=%d",
            (int)(dev_ca_pem_end - dev_ca_pem_start));
   ESP_LOGI(TAG, "Embedded CA head: %.80s", dev_ca_pem_start);
-  printf("HELLO\n");
-  ESP_ERROR_CHECK(nvs_flash_init());
   gpio_config_t io_conf = {
       .pin_bit_mask = (1ULL << GPIO_NUM_33),
       .mode = GPIO_MODE_INPUT,
@@ -154,18 +191,19 @@ extern "C" void app_main(void) {
       .intr_type = GPIO_INTR_DISABLE,
   };
   ESP_ERROR_CHECK(gpio_config(&io_conf));
-  app_state_machine_start(); // muss vor wifi_init() laufen
+  app_event_t event_startup_complete = {
+      .type = APP_EVENT_STARTUP_COMPLETE,
+  };
+
+  esp_err_t err = app_state_machine_post_event(&event_startup_complete);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to post APP_EVENT_STARTUP_COMPLETE event: %s",
+             esp_err_to_name(err));
+  }
   wifi_init();
 
   ESP_ERROR_CHECK(http_manager_start());
   ESP_ERROR_CHECK(provisioning_webserver_start());
-  if (app_state_machine_get_state() == APP_STATE_BEREIT_ZUR_REGISTRIERUNG) {
-
-    char ap_ssid[33] = {0}; /* max. 32 Zeichen + '\0' */
-    char ap_pass[65] = {0}; /* max. 64 Zeichen + '\0' */
-    esp_err_t err = softap_config_get_credentials(ap_ssid, sizeof(ap_ssid),
-                                                  ap_pass, sizeof(ap_pass));
-  }
 
   // etwas warten bis WLAN steht
   vTaskDelay(pdMS_TO_TICKS(5000));
@@ -174,15 +212,16 @@ extern "C" void app_main(void) {
   ESP_LOGI(TAG, "Create buzzer task:");
   xTaskCreate(buzzer_task, "buzzer", 4096, NULL, 4, NULL);
   xTaskCreate(button_task, "button", 4096, NULL, 4, NULL);
-  ntp_init();
-  obtain_time();
   epd_init();
+  if (app_state_machine_get_state() == APP_STATE_BEREIT_ZUR_REGISTRIERUNG ||
+      app_state_machine_get_state() == APP_STATE_IDLE) {
+    ntp_init();
+    obtain_time();
+    // Zeitzone setzen (Deutschland)
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+  }
   epd_lock();
-  epd_clear(EPD_WHITE);
-  epd_display();
-  // Zeitzone setzen (Deutschland)
-  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
-  tzset();
   epd_draw_string(0, 0, "NFC Terminal Dienstplan", &Font12, EPD_BLACK);
   epd_unlock();
   {
@@ -191,7 +230,10 @@ extern "C" void app_main(void) {
       ESP_LOGE(TAG, "NFC-Start fehlgeschlagen: %s", esp_err_to_name(nfc_err));
     }
   }
-  xTaskCreate(time_task, "time_task", 4096, NULL, 5, NULL);
+  if (app_state_machine_get_state() == APP_STATE_IDLE) {
+    xTaskCreate(time_task, "time_task", 4096, NULL, 5, NULL);
+  }
+
   BaseType_t ui_task_created =
       xTaskCreate(ui_display_task, "ui_display", 4096, NULL, 3, NULL);
   if (ui_task_created != pdPASS) {

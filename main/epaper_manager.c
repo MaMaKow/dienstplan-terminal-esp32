@@ -276,6 +276,10 @@ void epd_init(void) {
 
   ESP_LOGI(TAG, "e-Paper display initialized");
   ESP_LOGI(TAG, "Framebuffer size: %u bytes", (unsigned)epd_fb_size());
+  epd_lock();
+  epd_clear(EPD_WHITE);
+  epd_display();
+  epd_unlock();
 }
 
 void epd_lock(void) {

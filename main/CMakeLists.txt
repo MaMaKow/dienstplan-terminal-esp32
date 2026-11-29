@@ -17,6 +17,7 @@ idf_component_register(
         "softap_config.c"
         "time_manager.c"
         "wifi_manager.c"
+        "nvs_config.c"
     INCLUDE_DIRS
         "."
     EMBED_TXTFILES "dev-ca.pem"

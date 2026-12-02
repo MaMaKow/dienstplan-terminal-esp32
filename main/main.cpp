@@ -126,10 +126,10 @@ static void ui_display_task(void *pvParameters) {
         if (err == ESP_OK) {
           epd_lock();
           epd_clear(EPD_WHITE);
-          epd_draw_string(10, 8, "WLAN SSID:", &Font12, EPD_BLACK);
-          epd_draw_string(10, 22, ap_ssid, &Font16, EPD_BLACK);
-          epd_draw_string(10, 40, "WLAN Passphrase:", &Font12, EPD_BLACK);
-          epd_draw_string(10, 54, ap_pass, &Font16, EPD_BLACK);
+          epd_draw_string(4, 8, "WLAN SSID:", &Font12, EPD_BLACK);
+          epd_draw_string(4, 22, ap_ssid, &Font16, EPD_BLACK);
+          epd_draw_string(4, 40, "WLAN Passphrase:", &Font12, EPD_BLACK);
+          epd_draw_string(4, 54, ap_pass, &Font48, EPD_BLACK);
           epd_display();
           epd_unlock();
           last_drawn_state = APP_STATE_WARTE_AUF_WIFI_CONFIG;

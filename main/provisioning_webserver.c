@@ -15,12 +15,17 @@
 
 static const char *TAG = "Provisioning Webserver";
 static httpd_handle_t s_server = NULL;
+extern const uint8_t portal_html_gz_start[] asm("_binary_portal_html_gz_start");
+extern const uint8_t portal_html_gz_end[] asm("_binary_portal_html_gz_end");
 
 /* An HTTP GET handler */
 static esp_err_t hello_get_handler(httpd_req_t *req) {
-  const char *resp_str = "<h1>Hello World</h1>";
-  httpd_resp_send(req, resp_str, HTTPD_RESP_USE_STRLEN);
-  return ESP_OK;
+  httpd_resp_set_type(req, "text/html");
+  httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+  const size_t size = portal_html_gz_end - portal_html_gz_start;
+  return httpd_resp_send(req, (const char *)portal_html_gz_start, size);
 }
 
 static const httpd_uri_t hello_world_uri = {.uri = "/",
@@ -30,7 +35,8 @@ static const httpd_uri_t hello_world_uri = {.uri = "/",
 
 esp_err_t provisioning_webserver_start() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-  // config.lru_purge_enable = true;
+  config.max_open_sockets = 4;    // nur ein Smartphone erwartet -> RAM sparen
+  config.lru_purge_enable = true; // älteste Verbindung recyceln statt ablehnen
 
   if (httpd_start(&s_server, &config) == ESP_OK) {
     ESP_LOGI(TAG, "Server ok, registering the URI handlers...");

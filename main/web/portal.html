@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dienstplan-Terminal einrichten</title>
+<style>
+  :root { color-scheme: light; --blau:#1565c0; --gruen:#2e7d32; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:#E3F2FD; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { width:100%; max-width:26rem; margin:1rem; padding:2rem 1.5rem;
+         background:#fff; border-radius:1rem; box-shadow:0 4px 24px rgba(13,71,161,.15); }
+  .icon { display:block; width:6rem; margin:0 auto 1rem; }
+  h1 { margin:0 0 .25rem; text-align:center; font-size:1.25rem; color:var(--blau); }
+  p.sub { margin:0 0 1.5rem; text-align:center; color:#546e7a; font-size:.9rem; }
+  label { display:block; margin:.75rem 0 .25rem; font-size:.85rem; color:#37474f; }
+  input { width:100%; padding:.65rem .75rem; border:1px solid #90a4ae; border-radius:.5rem;
+          font-size:1rem; }
+  input:focus { outline:2px solid var(--blau); border-color:var(--blau); }
+  button { width:100%; margin-top:1.5rem; padding:.8rem; border:0; border-radius:.5rem;
+           background:var(--gruen); color:#fff; font-size:1rem; font-weight:600; cursor:pointer; }
+  button:disabled { background:#9e9e9e; cursor:default; }
+  #status { min-height:1.2rem; margin-top:1rem; text-align:center; font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="svg26" version="1.1" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+ <title id="title1">Dienstplan Apotheke</title>
+ <desc id="desc1">App-Icon: Apothekenpille kombiniert mit Kalender und grünem Häkchen</desc>
+ <defs id="defs7">
+  <!-- Hintergrund-Verlauf -->
+  <radialGradient id="ibg" cx="44%" cy="38%" r="68%">
+   <stop id="stop1" stop-color="#E3F2FD" offset="0"/>
+   <stop id="stop2" stop-color="#90CAF9" offset="1"/>
+  </radialGradient>
+  <!-- Pillen-Verlauf -->
+  <linearGradient id="ipg" x1="-95.377" x2="-95.377" y1="-95.377" y2="95.377" gradientTransform="scale(1.6304 .61336)" gradientUnits="userSpaceOnUse">
+   <stop id="stop3" stop-color="#fff" offset="0"/>
+   <stop id="stop4" stop-color="#E4F1FB" offset="1"/>
+  </linearGradient>
+  <!-- Schatten Pille (SVG 1.1, kein feDropShadow) -->
+  <filter id="ips" x="-.11307" y="-.30893" width="1.2327" height="1.6893">
+   <feGaussianBlur id="feGaussianBlur4" in="SourceAlpha" result="blur" stdDeviation="14"/>
+   <feOffset id="feOffset4" dx="2" dy="8" in="blur" result="offset"/>
+   <feFlood id="feFlood4" flood-color="#0D47A1" flood-opacity=".22" result="color"/>
+   <feComposite id="feComposite4" in="color" in2="offset" operator="in" result="shadow"/>
+   <feMerge id="feMerge5">
+    <feMergeNode id="feMergeNode4" in="shadow"/>
+    <feMergeNode id="feMergeNode5" in="SourceGraphic"/>
+   </feMerge>
+  </filter>
+  <!-- Schatten Kalender (SVG 1.1, kein feDropShadow) -->
+  <filter id="ics" x="-.23075" y="-.22588" width="1.473" height="1.5209">
+   <feGaussianBlur id="feGaussianBlur5" in="SourceAlpha" result="blur" stdDeviation="16"/>
+   <feOffset id="feOffset5" dx="2" dy="10" in="blur" result="offset"/>
+   <feFlood id="feFlood5" flood-color="#0D47A1" flood-opacity=".28" result="color"/>
+   <feComposite id="feComposite5" in="color" in2="offset" operator="in" result="shadow"/>
+   <feMerge id="feMerge7">
+    <feMergeNode id="feMergeNode6" in="shadow"/>
+    <feMergeNode id="feMergeNode7" in="SourceGraphic"/>
+   </feMerge>
+  </filter>
+  <!-- Clip linke Pillenhälfte (lokales Koordinatensystem der Pille) -->
+  <clipPath id="ipillLeft">
+   <rect id="rect7" x="-152" y="-55" width="152" height="110"/>
+  </clipPath>
+ </defs>
+ <!-- ═══════════════════════════════════════════════ -->
+ <!-- Hintergrund                                     -->
+ <!-- ═══════════════════════════════════════════════ -->
+ <rect id="hintergrund" rx="100" fill="url(#ibg)"/>
+ <!-- ═══════════════════════════════════════════════ -->
+ <!-- Apothekenkreuz – dezent, 10 % Opazität          -->
+ <!-- ═══════════════════════════════════════════════ -->
+ <g id="apothekenkreuz" transform="translate(20,20)" fill="#008351" opacity=".4">
+  <rect id="rect8" y="28" width="84" height="28" rx="7"/>
+  <rect id="rect9" x="28" width="28" height="84" rx="7"/>
+ </g>
+ <!-- ═══════════════════════════════════════════════ -->
+ <!-- Pille / Kapsel                                  -->
+ <!-- ═══════════════════════════════════════════════ -->
+ <g id="pille" transform="rotate(-11 2459.6 -1613.6)" filter="url(#ips)">
+  <!-- Pillen-Körper -->
+  <ellipse id="ellipse9" rx="153" ry="56" fill="url(#ipg)" opacity=".6" stroke="#008351" stroke-width="2"/>
+  <!-- Linke Hälfte: leichter Blaustich -->
+  <ellipse id="ellipse10" rx="153" ry="56" clip-path="url(#ipillLeft)" fill="#ddf0ff" opacity=".38"/>
+  <!-- Trennlinie Mitte -->
+  <line id="line10" y1="-51" y2="51" opacity=".28" stroke="#1565c0" stroke-width="3"/>
+  <!-- Spekulärer Glanzreflex -->
+  <ellipse id="ellipse11" cx="-18" cy="-18" rx="88" ry="22" fill="#fff" opacity=".42"/>
+ </g>
+ <!-- ═══════════════════════════════════════════════ -->
+ <!-- Kalender-Karte                                  -->
+ <!-- ═══════════════════════════════════════════════ -->
+ <g id="kalender" transform="matrix(1.9508 0 0 1.9508 -251.37 -393.29)" filter="url(#ics)">
+  <!-- Kartenkörper (weiß) -->
+  <rect id="rect11" x="169" y="250" width="174" height="160" rx="16" fill="#fff" stroke="#1565c0" stroke-width="3.5"/>
+  <circle id="circle26-6-56" cx="318.34" cy="317.78" r="7" fill="#bbdefb"/>
+  <!-- Kopfzeile blau -->
+  <rect id="rect12" x="169" y="250" width="174" height="46" rx="16" fill="#1565c0"/>
+  <!-- Unterkante der Kopfzeile gerade abschließen -->
+  <rect id="rect13" x="169" y="278" width="174" height="18" fill="#1565c0"/>
+  <!-- Ringbindungs-Clips -->
+  <rect id="rect14" x="208" y="240" width="13" height="28" rx="6.5" fill="#0d47a1"/>
+  <rect id="rect15" x="291" y="240" width="13" height="28" rx="6.5" fill="#0d47a1"/>
+  <!-- Tages-Gitter: 3 Zeilen × 4 Spalten -->
+  <circle id="circle15" cx="203" cy="318" r="7" fill="#bbdefb"/>
+  <circle id="circle16" cx="232" cy="318" r="7" fill="#bbdefb"/>
+  <circle id="circle17" cx="261" cy="318" r="7" fill="#bbdefb"/>
+  <circle id="circle18" cx="290" cy="318" r="7" fill="#bbdefb"/>
+  <circle id="circle19" cx="203" cy="344" r="7" fill="#bbdefb"/>
+  <circle id="circle20" cx="232" cy="344" r="7" fill="#bbdefb"/>
+  <circle id="circle21" cx="261" cy="344" r="7" fill="#bbdefb"/>
+  <circle id="circle22" cx="290" cy="344" r="7" fill="#bbdefb"/>
+  <circle id="circle26-6-5" cx="318.34" cy="343.93" r="7" fill="#bbdefb"/>
+  <circle id="circle23" cx="203" cy="370" r="7" fill="#bbdefb"/>
+  <circle id="circle24" cx="232" cy="370" r="7" fill="#bbdefb"/>
+  <circle id="circle25" cx="261" cy="370" r="7" fill="#bbdefb"/>
+  <circle id="circle26" cx="290" cy="370" r="7" fill="#bbdefb"/>
+  <circle id="circle26-6" cx="318.34" cy="369.56" r="7" fill="#bbdefb"/>
+  <circle id="circle23-9" cx="203" cy="395.63" r="7" fill="#bbdefb"/>
+  <circle id="circle24-1" cx="232" cy="395.63" r="7" fill="#bbdefb"/>
+  <circle id="circle25-2" cx="261" cy="395.63" r="7" fill="#bbdefb"/>
+  <circle id="circle26-7" cx="290" cy="395.63" r="7" fill="#bbdefb"/>
+  <circle id="circle26-6-0" cx="318.33" cy="395.19" r="7" fill="#bbdefb"/>
+ </g>
+ <!-- ═══════════════════════════════════════════════ -->
+ <!-- Grünes Häkchen                                  -->
+ <!-- ═══════════════════════════════════════════════ -->
+ <path id="haekchen" d="m196.51 291.47 47.816 51.494 88.276-110.34" fill="none" opacity=".8" stroke="#2e7d32" stroke-linecap="round" stroke-linejoin="round" stroke-width="23.908"/>
+</svg>
+
+  <h1>Dienstplan-Terminal</h1>
+  <p class="sub">Mit dem WLAN verbinden, um die Einrichtung zu beginnen.</p>
+  <form id="setup">
+    <label for="ssid">WLAN-Name (SSID)</label>
+    <input type="text" id="ssid" name="ssid" autocomplete="off" required>
+    <label for="passphrase">Passphrase</label>
+    <input type="password" id="passphrase" name="passphrase" required>
+    <button type="submit" id="btn">Verbinden</button>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+<script>
+document.getElementById('setup').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('btn'), st = document.getElementById('status');
+  btn.disabled = true; st.textContent = 'Verbinde …';
+  try {
+    const r = await fetch('/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ssid: document.getElementById('ssid').value,
+        passphrase: document.getElementById('passphrase').value
+      })
+    });
+    st.textContent = r.ok ? 'Gespeichert. Das Terminal startet neu …'
+                          : 'Fehler: ' + (await r.text());
+  } catch {
+    st.textContent = 'Verbindung zum Terminal verloren.';
+  }
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>

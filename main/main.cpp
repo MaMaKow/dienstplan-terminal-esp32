@@ -200,10 +200,14 @@ extern "C" void app_main(void) {
     ESP_LOGE(TAG, "Failed to post APP_EVENT_STARTUP_COMPLETE event: %s",
              esp_err_to_name(err));
   }
-  wifi_init();
+  wifi_init(); // Muss vor provisioning_webserver_start() laufen.
 
   ESP_ERROR_CHECK(http_manager_start());
-  ESP_ERROR_CHECK(provisioning_webserver_start());
+  if (app_state_machine_is_pre_connection_phase()) {
+    ESP_ERROR_CHECK(
+        provisioning_webserver_start()); // Muss nach esp_wifi_start() mit
+                                         // aktivem AP-Modus laufen
+  }
 
   // etwas warten bis WLAN steht
   vTaskDelay(pdMS_TO_TICKS(5000));

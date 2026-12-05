@@ -16,6 +16,7 @@ idf_component_register(
         "provisioning_webserver.c"
         "softap_config.c"
         "time_manager.c"
+        "dns_redirect.c"
         "wifi_manager.c"
         "nvs_config.c"
     INCLUDE_DIRS

@@ -1,12 +1,23 @@
+#include "app_state_machine.h"
+#include "cJSON.h"
 #include "dns_redirect.h"
 #include "esp_err.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "http_parser.h"
+#include "nvs_config.h"
 #include "sdkconfig.h"
+#include "wifi_manager.h"
+#include <cstdlib>
 #include <stdio.h>
 #include <string.h>
+
+typedef struct {
+  char ssid[NVS_CFG_WIFI_SSID_MAX_LEN + 1];
+  char passphrase[NVS_CFG_WIFI_PASSWORD_MAX_LEN + 1];
+} wifi_credentials_t;
 
 static const char *TAG = "Provisioning Webserver";
 static httpd_handle_t s_server = NULL;
@@ -14,6 +25,143 @@ extern const uint8_t portal_html_gz_start[] asm("_binary_portal_html_gz_start");
 extern const uint8_t portal_html_gz_end[] asm("_binary_portal_html_gz_end");
 static char s_portal_url[32] = {
     0}; // "http://255.255.255.255/" = 23 Zeichen + NUL
+
+static esp_err_t save_and_apply_credentials(const wifi_credentials_t *cred) {
+  // NVS-API nimmt Strings – kein Struct nötig
+  esp_err_t err = nvs_config_save_wifi_sta(cred->ssid, cred->passphrase);
+  if (ESP_OK != err) {
+    return err;
+  }
+  app_event_t app_event_wifi_credentials_received = {
+      .type = APP_EVENT_WIFI_CREDENTIALS_RECEIVED};
+  esp_err_t post_event_err =
+      app_state_machine_post_event(&app_event_wifi_credentials_received);
+  if (ESP_OK != post_event_err) {
+    ESP_LOGW(TAG, "State machine lehnt Credentials ab: %s",
+             esp_err_to_name(post_event_err));
+    return post_event_err;
+  }
+  return ESP_OK;
+  //@TODO Die State machine wurde über den Wechsel informiert.
+  // STA-Verbindung über task naus der main.cpp anstoßen (wifi_manager)
+}
+static esp_err_t check_ssid(const cJSON *json_ssid) {
+  if (!cJSON_IsString(json_ssid)) {
+    return ESP_FAIL;
+  }
+  if (!json_ssid->valuestring) {
+    return ESP_FAIL;
+  }
+  if (strlen(json_ssid->valuestring) < 1) {
+    return ESP_FAIL;
+  }
+  if (strlen(json_ssid->valuestring) > 32) {
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
+static esp_err_t check_passphrase(const cJSON *json_passphrase) {
+  if (!cJSON_IsString(json_passphrase)) {
+    return ESP_FAIL;
+  }
+  if (!json_passphrase->valuestring) {
+    return ESP_FAIL;
+  }
+  if (strlen(json_passphrase->valuestring) < 8) {
+    return ESP_FAIL;
+  }
+  if (strlen(json_passphrase->valuestring) > 64) {
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
+
+static esp_err_t save_post_handler(httpd_req_t *request) {
+  // 1) Content-Type prüfen, muss application/json sein.
+  char content_type[32] = {0};
+  if (httpd_req_get_hdr_value_str(request, "Content-Type", content_type,
+                                  sizeof(content_type)) == ESP_OK) {
+    if (strncmp(content_type, "application/json", 16) != 0) {
+      return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                                 "JSON erwartet");
+    };
+  } else {
+    return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                               "Content-Type konnte nicht gelesen werden.");
+  }
+
+  // 2) Größe begrenzen (Schutz gegen Missbrauch)
+  const size_t max_body = 512;
+  if (request->content_len == 0 || request->content_len > max_body) {
+    return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                               "Body-Größe ungültig");
+  }
+
+  // 3) Body vollständig gelesen
+  // httpd_req_recv kann weniger Bytes liefern als angefordert, daher muss in
+  // einer Schleife gelesen werden, bis content_len erreicht ist.
+  char *body = malloc(request->content_len + 1);
+  if (!body) {
+    return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out Of Memory");
+  }
+  size_t received_bytes = 0;
+  int timeout_count = 0;
+  const int MAX_TIMEOUTS = 2; // Entspricht der Kommentar-Absicht
+
+  while (received_bytes < request->content_len) {
+    int bytes_read = httpd_req_recv(request, body + received_bytes,
+                                    request->content_len - received_bytes);
+    if (bytes_read == HTTPD_SOCK_ERR_TIMEOUT) {
+      if (++timeout_count > MAX_TIMEOUTS) {
+        free(body);
+        return httpd_resp_send_err(request, HTTPD_408_REQ_TIMEOUT,
+                                   "Zu viele Timeouts");
+      }
+      continue;
+    }
+    if (bytes_read <= 0) {
+      free(body);
+      return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                                 "Body unvollständig");
+    }
+    timeout_count = 0; // Für nächten Durchlauf der While SChleife zurücksetzen
+    received_bytes += bytes_read;
+  }
+  body[received_bytes] = '\0';
+
+  // 4) JSON parsen
+  wifi_credentials_t credentials = {0};
+  cJSON *json_body = cJSON_Parse(body);
+  free(body);
+  if (!json_body) {
+    return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "JSON ungültig");
+  }
+
+  esp_err_t result = ESP_FAIL;
+  const cJSON *json_ssid = cJSON_GetObjectItemCaseSensitive(json_body, "ssid");
+  const cJSON *json_passphrase =
+      cJSON_GetObjectItemCaseSensitive(json_body, "passphrase");
+  esp_err_t result_ssid = check_ssid(json_ssid);
+  esp_err_t result_passphrase = check_passphrase(json_passphrase);
+  if (ESP_OK == result_ssid && ESP_OK == result_passphrase) {
+    strlcpy(credentials.ssid, json_ssid->valuestring, sizeof(credentials.ssid));
+    strlcpy(credentials.passphrase, json_passphrase->valuestring,
+            sizeof(credentials.passphrase));
+    result = save_and_apply_credentials(&credentials);
+  }
+  cJSON_Delete(json_body); // The whole object and all of its components have to
+                           // be deleted.
+  if (ESP_OK != result) {
+    return httpd_resp_send_err(
+        request, HTTPD_400_BAD_REQUEST,
+        "SSID/Passphrase ungueltig oder Speichern fehlgeschlagen");
+  }
+
+  // 6) Erfolg an den Browser melden:
+  httpd_resp_set_type(request, "text/plain");
+  return httpd_resp_send(request, "OK", HTTPD_RESP_USE_STRLEN);
+}
 
 /* An HTTP GET handler */
 static esp_err_t serve_portal(httpd_req_t *req) {
@@ -45,6 +193,10 @@ static esp_err_t catch_all_handler(httpd_req_t *req) {
 
 static const httpd_uri_t captiveportal_uri = {
     .uri = "/", .method = HTTP_GET, .handler = serve_portal, .user_ctx = NULL};
+static const httpd_uri_t save_uri = {.uri = "/save",
+                                     .method = HTTP_POST,
+                                     .handler = save_post_handler,
+                                     .user_ctx = NULL};
 
 esp_err_t provisioning_webserver_start() {
   // get a handle to configure DHCP with
@@ -76,6 +228,7 @@ esp_err_t provisioning_webserver_start() {
   if (httpd_start(&s_server, &config) == ESP_OK) {
     ESP_LOGI(TAG, "Server ok, registering the URI handlers...");
     httpd_register_uri_handler(s_server, &captiveportal_uri);
+    httpd_register_uri_handler(s_server, &save_uri);
     // To add additional route:
     // httpd_register_uri_handler(server, &handler_function);
     // Catch-All ALS LETZTES:
@@ -106,6 +259,7 @@ esp_err_t provisioning_webserver_start() {
   ESP_LOGI(TAG, "Error starting server");
   return ESP_ERR_HTTPD_TASK;
 }
+
 esp_err_t provisioning_webserver_stop() {
   dns_server_stop();
   if (s_server == NULL)

@@ -9,12 +9,18 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "esp_wifi_types_generic.h"
+#include "lwip/ip_addr.h"
 #include "nvs_config.h"
 #include "softap_config.h"
 
 static const char *TAG = "WIFI_MANAGER";
 
 static bool s_sta_credentials_available = false;
+static bool s_sta_has_ip = false;
+static int s_retry_count = 0;
+
+#define WIFI_MAX_RETRIES 5
 
 static void post_sm_event(app_event_type_t type) {
   app_event_t ev = {
@@ -22,9 +28,81 @@ static void post_sm_event(app_event_type_t type) {
   };
   esp_err_t err = app_state_machine_post_event(&ev);
   if (err != ESP_OK) {
-    ESP_LOGW(TAG, "State-Machine-Event (%d) nicht angenommen: %s",
-             (int)type, esp_err_to_name(err));
+    ESP_LOGW(TAG, "State-Machine-Event (%d) nicht angenommen: %s", (int)type,
+             esp_err_to_name(err));
   }
+}
+
+// Holt SSID und Passphrase aus dem NVS und legt sie in die Variable out. Gibt
+// true zurück, wenn im NVS Zugangsdaten liegen. Gibt false zurück, wenn keine
+// Zugangsdaten gefunden werden.
+static bool load_sta_config_from_nvs(wifi_config_t *out) {
+  char ssid[NVS_CFG_WIFI_SSID_MAX_LEN + 1] = {0};
+  char passphrase[NVS_CFG_WIFI_PASSWORD_MAX_LEN + 1] = {0};
+  bool found = false;
+
+  esp_err_t nvs_load_err = nvs_config_load_wifi_sta(
+      ssid, sizeof(ssid), passphrase, sizeof(passphrase), &found);
+
+  if (ESP_OK != nvs_load_err) {
+    ESP_LOGW(TAG, "NVS-WLAN-Konfiguration konnte nicht geladen werden: %s",
+             esp_err_to_name(nvs_load_err));
+    return false;
+  }
+  if (!found) {
+    return false;
+  }
+
+  memset(out, 0, sizeof(*out));
+  strlcpy((char *)out->sta.ssid, ssid, sizeof(out->sta.ssid));
+  strlcpy((char *)out->sta.password, passphrase, sizeof(out->sta.password));
+  out->sta.threshold.authmode =
+      (passphrase[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+  ESP_LOGI(TAG, "STA-Konfiguration aus NVS geladen (SSID='%s')", ssid);
+  return true;
+}
+
+static esp_err_t apply_sta_config_from_nvs(void) {
+  wifi_config_t wifi_config;
+  if (!load_sta_config_from_nvs(&wifi_config)) {
+    s_sta_credentials_available = false;
+    return ESP_ERR_NOT_FOUND;
+  }
+  esp_err_t set_config_err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
+  if (ESP_OK != set_config_err) {
+    ESP_LOGE(TAG, "esp_wifi_set_config(STA): %s",
+             esp_err_to_name(set_config_err));
+    s_sta_credentials_available = false;
+    return set_config_err;
+  }
+  s_sta_credentials_available = true;
+  return ESP_OK;
+}
+
+esp_err_t wifi_manager_connect(void) {
+  esp_err_t apply_config_err = apply_sta_config_from_nvs();
+  if (ESP_OK != apply_config_err) {
+    return apply_config_err;
+  }
+  // Wenn schon verbunden(Reprovisioning): Erste trennen, damit neue
+  // Konfiguration greift. Beim ersten Mal existiert keine Verbindung. Das
+  // produziert aber keinen Fehler.
+  esp_err_t disconnect_err = esp_wifi_disconnect();
+  if (ESP_OK != disconnect_err && ESP_ERR_WIFI_NOT_CONNECT != disconnect_err) {
+
+    ESP_LOGW(TAG, "Konnte bestehende WLAN-Verbindung nicht trennen (Grund: %s)",
+             esp_err_to_name(disconnect_err));
+  }
+  s_retry_count = 0;
+  s_sta_has_ip = false;
+
+  esp_err_t connect_err = esp_wifi_connect();
+  if (ESP_OK != connect_err) {
+    ESP_LOGE(TAG, "esp_wifi_connect: %s", esp_err_to_name(connect_err));
+    post_sm_event(APP_EVENT_WIFI_FAILED);
+    return connect_err;
+  }
+  return ESP_OK;
 }
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
@@ -33,51 +111,76 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 
   if (event_base == WIFI_EVENT) {
     switch (event_id) {
-      case WIFI_EVENT_STA_START:
-        if (s_sta_credentials_available && !app_state_machine_is_pre_connection_phase()) {
-          ESP_LOGI(TAG, "STA gestartet; baue WLAN-Verbindung auf...");
-          esp_err_t err = esp_wifi_connect();
-          if (err != ESP_OK) {
-            ESP_LOGE(TAG, "esp_wifi_connect fehlgeschlagen: %s", esp_err_to_name(err));
-          }
-        } else {
-          ESP_LOGI(TAG, "STA gestartet; kein automatischer Connect (Pre-Connection oder keine Credentials)");
+    case WIFI_EVENT_STA_START:
+      if (s_sta_credentials_available &&
+          !app_state_machine_is_pre_connection_phase()) {
+        ESP_LOGI(TAG, "STA gestartet; baue WLAN-Verbindung auf...");
+        esp_err_t err = esp_wifi_connect();
+        if (err != ESP_OK) {
+          ESP_LOGE(TAG, "esp_wifi_connect fehlgeschlagen: %s",
+                   esp_err_to_name(err));
         }
-        break;
+      } else {
+        ESP_LOGI(TAG, "STA gestartet; kein automatischer Connect "
+                      "(Pre-Connection oder keine Credentials)");
+      }
+      break;
 
-      case WIFI_EVENT_STA_CONNECTED: {
-        const wifi_event_sta_connected_t *connected =
-            (const wifi_event_sta_connected_t *)event_data;
-        if (connected != NULL) {
-          ESP_LOGI(TAG, "Mit AP verbunden (Kanal %u)", connected->channel);
-        }
+    case WIFI_EVENT_STA_CONNECTED: {
+      const wifi_event_sta_connected_t *connected =
+          (const wifi_event_sta_connected_t *)event_data;
+      if (connected != NULL) {
+        ESP_LOGI(TAG, "Mit AP verbunden (Kanal %u)", connected->channel);
+      }
+      break;
+    }
+
+    case WIFI_EVENT_STA_DISCONNECTED: {
+      const wifi_event_sta_disconnected_t *disconnected =
+          (const wifi_event_sta_disconnected_t *)event_data;
+      uint8_t reason = (disconnected != NULL) ? disconnected->reason : 0;
+
+      s_sta_has_ip = false;
+      if (app_state_machine_is_pre_connection_phase() ||
+          !s_sta_credentials_available) {
+        ESP_LOGI(TAG, "STA getrennt (Grund=%u) waehrend Provisioning", reason);
         break;
       }
 
-      case WIFI_EVENT_STA_DISCONNECTED: {
-        const wifi_event_sta_disconnected_t *disc =
-            (const wifi_event_sta_disconnected_t *)event_data;
-        uint8_t reason = (disc != NULL) ? disc->reason : 0;
-
-        if (!app_state_machine_is_pre_connection_phase() && s_sta_credentials_available) {
-          ESP_LOGW(TAG, "WLAN getrennt (Grund=%u). Starte Neuverbindung...", reason);
-          esp_err_t err = esp_wifi_connect();
-          if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Neuverbindung fehlgeschlagen: %s", esp_err_to_name(err));
-          }
-        } else {
-          ESP_LOGI(TAG, "STA getrennt (Grund=%u) waehrend Provisioning/Pre-Connection", reason);
-        }
+      // Passphrase wird durch retry nicht besser.
+      if (WIFI_REASON_AUTH_FAIL == reason ||
+          WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT == reason ||
+          WIFI_REASON_NO_AP_FOUND == reason) {
+        ESP_LOGE(TAG, "Verbindung endgueltig gescheitert (Grund=%u)", reason);
+        post_sm_event(APP_EVENT_WIFI_FAILED);
         break;
       }
 
-      default:
+      if (++s_retry_count > WIFI_MAX_RETRIES) {
+        ESP_LOGE(TAG, "Max retries (%d) erreicht; gebe auf.", WIFI_MAX_RETRIES);
+        s_retry_count = 0;
+        post_sm_event(APP_EVENT_WIFI_FAILED);
         break;
+      }
+
+      ESP_LOGW(TAG, "WLAN getrennt (Grund: %u). Retry %d/%d", reason,
+               s_retry_count, WIFI_MAX_RETRIES);
+      esp_err_t connect_err = esp_wifi_connect();
+      if (ESP_OK != connect_err) {
+        ESP_LOGE(TAG, "Retry Connect: %s", esp_err_to_name(connect_err));
+      }
+      break;
+    }
+
+    default:
+      break;
     }
     return;
   }
 
   if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+    s_sta_has_ip = true;
+    s_retry_count = 0;
     const ip_event_got_ip_t *event = (const ip_event_got_ip_t *)event_data;
     if (event != NULL) {
       ESP_LOGI(TAG, "WLAN verbunden; IP=" IPSTR ", GW=" IPSTR,
@@ -90,14 +193,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 }
 
 void wifi_init(void) {
-  esp_err_t err = esp_netif_init();
-  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-    ESP_ERROR_CHECK(err);
+  esp_err_t init_err = esp_netif_init();
+  if (init_err != ESP_OK && init_err != ESP_ERR_INVALID_STATE) {
+    ESP_ERROR_CHECK(init_err);
   }
 
-  err = esp_event_loop_create_default();
-  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-    ESP_ERROR_CHECK(err);
+  esp_err_t event_loop_err = esp_event_loop_create_default();
+  if (event_loop_err != ESP_OK && event_loop_err != ESP_ERR_INVALID_STATE) {
+    ESP_ERROR_CHECK(event_loop_err);
   }
 
   if (esp_netif_create_default_wifi_sta() == NULL) {
@@ -121,45 +224,25 @@ void wifi_init(void) {
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
       IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, NULL));
 
-  char wifi_ssid[NVS_CFG_WIFI_SSID_MAX_LEN + 1] = {0};
-  char wifi_passphrase[NVS_CFG_WIFI_PASSWORD_MAX_LEN + 1] = {0};
-  bool found = false;
-
-  err = nvs_config_load_wifi_sta(wifi_ssid, sizeof(wifi_ssid),
-                                 wifi_passphrase, sizeof(wifi_passphrase),
-                                 &found);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "NVS-WLAN-Konfiguration konnte nicht geladen werden: %s",
-             esp_err_to_name(err));
-    found = false;
-  }
-  s_sta_credentials_available = found;
-
   if (pre_conn) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
 
     wifi_config_t ap_cfg = {0};
-    err = softap_config_from_mac(&ap_cfg);
-    if (err == ESP_OK) {
+    esp_err_t config_err = softap_config_from_mac(&ap_cfg);
+    if (config_err == ESP_OK) {
       ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
       post_sm_event(APP_EVENT_SOFT_AP_STARTED);
     } else {
-      ESP_LOGE(TAG, "SoftAP-Konfiguration fehlgeschlagen: %s", esp_err_to_name(err));
+      ESP_LOGE(TAG, "SoftAP-Konfiguration fehlgeschlagen: %s",
+               esp_err_to_name(config_err));
     }
   } else {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   }
-
-  if (found) {
-    wifi_config_t sta_cfg = {0};
-    strlcpy((char *)sta_cfg.sta.ssid, wifi_ssid, sizeof(sta_cfg.sta.ssid));
-    strlcpy((char *)sta_cfg.sta.password, wifi_passphrase, sizeof(sta_cfg.sta.password));
-    sta_cfg.sta.threshold.authmode = (wifi_passphrase[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
-    ESP_LOGI(TAG, "STA-Konfiguration aus NVS angewendet (SSID='%s')", wifi_ssid);
-  } else {
-    ESP_LOGI(TAG, "Keine STA-Zugangsdaten im NVS hinterlegt");
-  }
+  // STA-Config aus NVS anwenden, falls vorhanden.
+  // Rückgabe ignorieren: Erststart ohne Credentials ist kein Fehler.
+  (void)apply_sta_config_from_nvs();
 
   ESP_ERROR_CHECK(esp_wifi_start());
 }
+bool wifi_is_connected(void) { return s_sta_has_ip; }

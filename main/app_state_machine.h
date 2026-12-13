@@ -38,7 +38,8 @@ typedef enum {
   APP_EVENT_TOKEN_ACQUIRED,
   APP_EVENT_AUTH_SUCCESS,
   APP_EVENT_CREDENTIALS_SAVED,
-  APP_EVENT_TIMEOUT
+  APP_EVENT_TIMEOUT,
+  APP_EVENT_CARD_DETECTED,
 } app_event_type_t;
 
 typedef struct {
@@ -47,6 +48,20 @@ typedef struct {
 esp_err_t app_state_machine_start(void);
 esp_err_t app_state_machine_post_event(const app_event_t *event);
 app_state_t app_state_machine_get_state(void);
+
+// app_state_machine.h
+
+// Wird nach jedem erfolgreichen Zustandswechsel aufgerufen.
+// - prev: Zustand vor dem Übergang
+// - next: Zustand nach dem Übergang
+// Der Callback läuft im Kontext des Tasks, der post_event() aufgerufen hat.
+// Er darf blockieren, sollte es aber nicht (siehe Hinweise unten).
+typedef void (*app_state_change_cb_t)(app_state_t previous_state,
+                                      app_state_t next_state);
+
+// Registriert einen Callback. NULL entfernt ihn wieder.
+// Idempotent: mehrfaches Setzen überschreibt den vorherigen Callback.
+esp_err_t app_state_machine_set_callback(app_state_change_cb_t cb);
 
 bool app_state_machine_is_pre_connection_phase(void);
 

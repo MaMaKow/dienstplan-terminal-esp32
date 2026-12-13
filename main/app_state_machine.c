@@ -7,6 +7,7 @@
 static const char *TAG = "APP_SM";
 
 static app_state_t current_state = APP_STATE_STARTUP;
+static app_state_change_cb_t s_state_change_cb = NULL;
 
 static const char *state_to_str(app_state_t state) {
   switch (state) {
@@ -66,11 +67,22 @@ static const char *event_to_str(app_event_type_t type) {
 
 static esp_err_t apply_transition(app_state_t next_state,
                                   app_event_type_t type) {
-  app_state_t prev_state = current_state;
+  app_state_t previous_state = current_state;
+  if (previous_state == next_state) {
+    return ESP_OK;
+  }
+
   current_state = next_state;
+  // Lokale Kopie anfertigen: falls der Callback selbst set_callback ruft oder
+  // ein anderer Task den Zeiger während des Aufrufs ändert.
   ESP_LOGI(TAG, "Uebergang ERFOLGREICH: %s (%d) + %s (%d) -> %s (%d)",
-           state_to_str(prev_state), (int)prev_state, event_to_str(type),
-           (int)type, state_to_str(current_state), (int)current_state);
+           state_to_str(previous_state), (int)previous_state,
+           event_to_str(type), (int)type, state_to_str(current_state),
+           (int)current_state);
+  app_state_change_cb_t callback = s_state_change_cb;
+  if (NULL != callback) {
+    callback(previous_state, next_state);
+  }
   return ESP_OK;
 }
 
@@ -183,6 +195,11 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
     return reject_transition(event->type,
                              "State wird im switch nicht behandelt");
   }
+}
+
+esp_err_t app_state_machine_set_callback(app_state_change_cb_t callback) {
+  s_state_change_cb = callback;
+  return ESP_OK;
 }
 
 app_state_t app_state_machine_get_state(void) { return current_state; }

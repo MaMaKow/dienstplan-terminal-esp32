@@ -1,6 +1,8 @@
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_wifi.h"
+#include "esp_wifi_types_generic.h"
 #include "fonts.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/projdefs.h"
@@ -18,6 +20,7 @@
 #include "http_manager.h"
 #include "nfc_reader.h"
 #include "nvs_config.h"
+#include "portmacro.h"
 #include "provisioning_webserver.h"
 #include "secrets.h"
 #include "soc/gpio_num.h"
@@ -26,6 +29,24 @@
 #include "wifi_manager.h"
 
 static const char *TAG = "DIENSTPLAN_TERMINAL_MAIN";
+static TaskHandle_t s_provisioning_cleanup_task = NULL;
+
+static void provisioning_cleanup_task(void *arg) {
+  (void)arg;
+  while (true) {
+
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    provisioning_webserver_stop();
+    ESP_LOGI(TAG, "Bitte nicht wundern, esp_wifi_set_mode(WIFI_MODE_STA) ruft "
+                  "intern esp_wifi_stop(). Es folgt gleich ein "
+                  "WIFI_EVENT_STA_DISCONNECTED.");
+    esp_err_t sta_err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (ESP_OK != sta_err) {
+      ESP_LOGE(TAG, "esp_wifi_set_mode: %s", esp_err_to_name(sta_err));
+    }
+  }
+}
+
 static void buzzer_task(void *pvParameters) {
   (void)pvParameters;
   while (true) {
@@ -170,6 +191,29 @@ static void ui_display_task(void *pvParameters) {
   }
 }
 
+// TODO: Erwägung, stets überprüfen, ob eine Queue + eigener Task sinnvoller
+// wäre!
+static void on_state_change(app_state_t previous_state,
+                            app_state_t next_state) {
+  // (void)previous_state;
+  if (APP_STATE_WLAN_VERBINDEN == next_state) {
+    esp_err_t connect_err = wifi_manager_connect();
+    if (ESP_OK != connect_err) {
+      ESP_LOGE(TAG, "wifi_manager_connect: %s", esp_err_to_name(connect_err));
+    }
+  }
+  if (previous_state == APP_STATE_SOFTAP_EINRICHTUNG &&
+      next_state == APP_STATE_WARTE_AUF_WIFI_CONFIG) {
+    // nichts – SoftAP muss offen bleiben
+  }
+  if (next_state == APP_STATE_BEREIT_ZUR_REGISTRIERUNG) {
+    if (NULL != s_provisioning_cleanup_task) {
+      xTaskNotifyGive(
+          s_provisioning_cleanup_task); // nur wecken, nicht ausführen
+    }
+  }
+}
+
 /* ============================= */
 /*           MAIN                */
 /* ============================= */
@@ -177,6 +221,7 @@ static void ui_display_task(void *pvParameters) {
 extern "C" void app_main(void) {
   ESP_LOGI(TAG, "App gestartet!");
   app_state_machine_start(); // muss vor wifi_init() laufen
+  app_state_machine_set_callback(on_state_change);
   ESP_ERROR_CHECK(nvs_config_init());
   extern const char dev_ca_pem_start[] asm("_binary_dev_ca_pem_start");
   extern const char dev_ca_pem_end[] asm("_binary_dev_ca_pem_end");
@@ -195,6 +240,12 @@ extern "C" void app_main(void) {
       .type = APP_EVENT_STARTUP_COMPLETE,
   };
 
+  BaseType_t created =
+      xTaskCreate(provisioning_cleanup_task, "provisioning_cleanup", 4096, NULL,
+                  3, &s_provisioning_cleanup_task);
+  if (pdPASS != created) {
+    ESP_LOGE(TAG, "Cleanup Task konnte nicht gestartet werden.");
+  }
   esp_err_t err = app_state_machine_post_event(&event_startup_complete);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to post APP_EVENT_STARTUP_COMPLETE event: %s",
@@ -217,14 +268,11 @@ extern "C" void app_main(void) {
   xTaskCreate(buzzer_task, "buzzer", 4096, NULL, 4, NULL);
   xTaskCreate(button_task, "button", 4096, NULL, 4, NULL);
   epd_init();
-  if (app_state_machine_get_state() == APP_STATE_BEREIT_ZUR_REGISTRIERUNG ||
-      app_state_machine_get_state() == APP_STATE_IDLE) {
-    ntp_init();
-    obtain_time();
-    // Zeitzone setzen (Deutschland)
-    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
-    tzset();
-  }
+  ntp_init();
+  obtain_time();
+  // Zeitzone setzen (Deutschland)
+  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+  tzset();
   epd_lock();
   epd_draw_string(0, 0, "NFC Terminal Dienstplan", &Font12, EPD_BLACK);
   epd_unlock();
@@ -234,9 +282,7 @@ extern "C" void app_main(void) {
       ESP_LOGE(TAG, "NFC-Start fehlgeschlagen: %s", esp_err_to_name(nfc_err));
     }
   }
-  if (app_state_machine_get_state() == APP_STATE_IDLE) {
-    xTaskCreate(time_task, "time_task", 4096, NULL, 5, NULL);
-  }
+  xTaskCreate(time_task, "time_task", 4096, NULL, 5, NULL);
 
   BaseType_t ui_task_created =
       xTaskCreate(ui_display_task, "ui_display", 4096, NULL, 3, NULL);

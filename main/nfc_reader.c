@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_state_machine.h"
 #include "buzzer.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -218,6 +219,8 @@ static void nfc_task(void *arg) {
       card_present = true;
       absence_timer_running = false;
       if (!have_displayed_uid || memcmp(uid, displayed_uid, sizeof(uid)) != 0) {
+        app_event_t app_event_task_detected = {.type = APP_EVENT_CARD_DETECTED};
+        app_state_machine_post_event(&app_event_task_detected);
         nfc_event_t event;
         memcpy(event.uid, uid, sizeof(event.uid));
         if (xQueueSend(nfc_event_queue, &event, 0) != pdTRUE) {

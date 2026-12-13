@@ -1,6 +1,7 @@
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_wifi_types_generic.h"
 #include "fonts.h"
@@ -30,6 +31,7 @@
 
 static const char *TAG = "DIENSTPLAN_TERMINAL_MAIN";
 static TaskHandle_t s_provisioning_cleanup_task = NULL;
+static esp_timer_handle_t s_state_timeout = NULL;
 
 static void provisioning_cleanup_task(void *arg) {
   (void)arg;
@@ -191,10 +193,27 @@ static void ui_display_task(void *pvParameters) {
   }
 }
 
+static void on_timeout(void *arg) {
+  (void)arg;
+  app_event_t event = {.type = APP_EVENT_TIMEOUT};
+  app_state_machine_post_event(&event);
+}
+
 // TODO: Erwägung, stets überprüfen, ob eine Queue + eigener Task sinnvoller
 // wäre!
 static void on_state_change(app_state_t previous_state,
                             app_state_t next_state) {
+  if (APP_STATE_KARTE_GELESEN == next_state ||
+      APP_STATE_BUCHUNG_AKTION_AUSWAEHLEN == next_state) {
+    esp_timer_stop(s_state_timeout);
+    esp_timer_start_once(s_state_timeout, 10 * 1000 * 1000); // 10 Sekunden
+  } else if (APP_STATE_BUCHUNG_ERFOLGREICH == next_state ||
+             APP_STATE_BUCHUNG_ABGELEHNT == next_state) {
+    esp_timer_stop(s_state_timeout);
+    esp_timer_start_once(s_state_timeout, 3 * 1000 * 1000); // 3 Sekunden
+  } else {
+    esp_timer_stop(s_state_timeout);
+  }
   // (void)previous_state;
   if (APP_STATE_WLAN_VERBINDEN == next_state) {
     esp_err_t connect_err = wifi_manager_connect();
@@ -221,6 +240,14 @@ static void on_state_change(app_state_t previous_state,
 extern "C" void app_main(void) {
   ESP_LOGI(TAG, "App gestartet!");
   app_state_machine_start(); // muss vor wifi_init() laufen
+  esp_timer_create_args_t timer_args = {
+      .callback = &on_timeout,
+      .arg = NULL,
+      .dispatch_method = ESP_TIMER_TASK,
+      .name = "state_timeout",
+      .skip_unhandled_events = false,
+  };
+  ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_state_timeout));
   app_state_machine_set_callback(on_state_change);
   ESP_ERROR_CHECK(nvs_config_init());
   extern const char dev_ca_pem_start[] asm("_binary_dev_ca_pem_start");

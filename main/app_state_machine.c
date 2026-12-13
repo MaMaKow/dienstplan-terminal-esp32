@@ -15,12 +15,12 @@ static const char *state_to_str(app_state_t state) {
     return "APP_STATE_STARTUP";
   case APP_STATE_SOFTAP_EINRICHTUNG:
     return "APP_STATE_SOFTAP_EINRICHTUNG";
+  case APP_STATE_WARTE_AUF_WIFI_CONFIG:
+    return "APP_STATE_WARTE_AUF_WIFI_CONFIG";
   case APP_STATE_WLAN_VERBINDEN:
     return "APP_STATE_WLAN_VERBINDEN";
   case APP_STATE_BEREIT_ZUR_REGISTRIERUNG:
     return "APP_STATE_BEREIT_ZUR_REGISTRIERUNG";
-  case APP_STATE_WARTE_AUF_WIFI_CONFIG:
-    return "APP_STATE_WARTE_AUF_WIFI_CONFIG";
   case APP_STATE_REGISTRIERUNG_LAEUFT:
     return "APP_STATE_REGISTRIERUNG_LAEUFT";
   case APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND:
@@ -31,6 +31,18 @@ static const char *state_to_str(app_state_t state) {
     return "APP_STATE_TOKEN_ABRUFEN";
   case APP_STATE_IDLE:
     return "APP_STATE_IDLE";
+  case APP_STATE_KARTE_GELESEN:
+    return "APP_STATE_KARTE_GELESEN";
+  case APP_STATE_BUCHUNG_MITARBEITER_ERMITTELN:
+    return "APP_STATE_BUCHUNG_MITARBEITER_ERMITTELN";
+  case APP_STATE_BUCHUNG_AKTION_AUSWAEHLEN:
+    return "APP_STATE_BUCHUNG_AKTION_AUSWAEHLEN";
+  case APP_STATE_BUCHUNG_LAEUFT:
+    return "APP_STATE_BUCHUNG_LAEUFT";
+  case APP_STATE_BUCHUNG_ERFOLGREICH:
+    return "APP_STATE_BUCHUNG_ERFOLGREICH";
+  case APP_STATE_BUCHUNG_ABGELEHNT:
+    return "APP_STATE_BUCHUNG_ABGELEHNT";
   case APP_STATE_FEHLER:
     return "APP_STATE_FEHLER";
   default:
@@ -52,6 +64,8 @@ static const char *event_to_str(app_event_type_t type) {
     return "APP_EVENT_WIFI_FAILED";
   case APP_EVENT_REGISTRATION_STARTED:
     return "APP_EVENT_REGISTRATION_STARTED";
+  case APP_EVENT_REGISTRATION_REQUEST_SENT:
+    return "APP_EVENT_REGISTRATION_REQUEST_SENT";
   case APP_EVENT_REGISTRATION_APPROVED:
     return "APP_EVENT_REGISTRATION_APPROVED";
   case APP_EVENT_REGISTRATION_REJECTED:
@@ -60,11 +74,16 @@ static const char *event_to_str(app_event_type_t type) {
     return "APP_EVENT_TOKEN_ACQUIRED";
   case APP_EVENT_AUTH_SUCCESS:
     return "APP_EVENT_AUTH_SUCCESS";
+  case APP_EVENT_CREDENTIALS_SAVED:
+    return "APP_EVENT_CREDENTIALS_SAVED";
+  case APP_EVENT_TIMEOUT:
+    return "APP_EVENT_TIMEOUT";
+  case APP_EVENT_CARD_DETECTED:
+    return "APP_EVENT_CARD_DETECTED";
   default:
     return "APP_EVENT_UNBEKANNT";
   }
 }
-
 static esp_err_t apply_transition(app_state_t next_state,
                                   app_event_type_t type) {
   app_state_t previous_state = current_state;
@@ -190,6 +209,36 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
     }
     return reject_transition(event->type,
                              "Event im State TOKEN_ABRUFEN nicht erlaubt");
+  case APP_STATE_KARTE_GELESEN:
+    if (event->type == APP_EVENT_TIMEOUT) {
+      return apply_transition(APP_STATE_IDLE, event->type);
+    }
+    return reject_transition(
+        event->type, "Event im State APP_STATE_KARTE_GELESEN nicht erlaubt");
+
+  case APP_STATE_BUCHUNG_AKTION_AUSWAEHLEN:
+    if (event->type == APP_EVENT_TIMEOUT) {
+      return apply_transition(APP_STATE_IDLE, event->type);
+    }
+    return reject_transition(
+        event->type,
+        "Event im State APP_STATE_BUCHUNG_AKTION_AUSWAEHLEN nicht erlaubt");
+
+  case APP_STATE_BUCHUNG_ERFOLGREICH:
+    if (event->type == APP_EVENT_TIMEOUT) {
+      return apply_transition(APP_STATE_IDLE, event->type);
+    }
+    return reject_transition(
+        event->type,
+        "Event im State APP_STATE_BUCHUNG_ERFOLGREICH nicht erlaubt");
+
+  case APP_STATE_BUCHUNG_ABGELEHNT:
+    if (event->type == APP_EVENT_TIMEOUT) {
+      return apply_transition(APP_STATE_IDLE, event->type);
+    }
+    return reject_transition(
+        event->type,
+        "Event im State APP_STATE_BUCHUNG_ABGELEHNT nicht erlaubt");
 
   default:
     return reject_transition(event->type,

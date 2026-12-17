@@ -153,7 +153,7 @@ static bool transceive(const char *phase, const uint8_t *send, size_t send_len,
     TickType_t now = xTaskGetTickCount();
     if (last_failure == NULL || strcmp(last_failure, phase) != 0 ||
         (TickType_t)(now - last_diag_tick) >= pdMS_TO_TICKS(2000)) {
-      ESP_LOGW(
+      ESP_LOGD(
           TAG,
           "%s fehlgeschlagen: IRQ=0x%02X ErrorReg=0x%02X FIFO=%u timeout=%d",
           phase, irq, errors, read_reg(FIFOLevelReg), timeout);

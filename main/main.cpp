@@ -92,12 +92,10 @@ static void button_task(void *pvParameters) {
               .cb = on_token,
           };
            */
-          time_t now = time(NULL);
-          char time_buf[32];
-          strftime(time_buf, sizeof(time_buf), "%Y-%m-%d_%H-%M-%S",
-                   localtime(&now));
-
-          // Zufallscode direkt in die Formatierung einbauen
+          // @TODO: Die Registrierung könnte genau so gut ohne das Warten auf
+          // den Button beginnen. Dafür müsste dieser Code umziehen in den
+          // on_state_change Bereich. Zufallscode direkt in die Formatierung
+          // einbauen
           char security_code[7]; // sechs Ziffern plus Nullterminator
           for (int i = 0; i < 6; i++) {
             security_code[i] = '0' + (esp_random() % 10);
@@ -111,11 +109,12 @@ static void button_task(void *pvParameters) {
               .content_type = "application/json",
               .cb = on_registration,
           };
+          uint8_t mac[6];
+          esp_wifi_get_mac(WIFI_IF_STA, mac);
           snprintf(request.post_body, sizeof(request.post_body),
-                   "{\"device_name\":\"Dienstplan-Terminal-%s\","
+                   "{\"device_name\":\"Dienstplan-Terminal-%02X%02X%02X\","
                    "\"security_code\":\"%s\"}",
-                   time_buf, security_code);
-
+                   mac[3], mac[4], mac[5], security_code);
           esp_err_t err = http_manager_enqueue(&request, pdMS_TO_TICKS(5000));
           if (err != ESP_OK) {
             ESP_LOGE(TAG, "Enqueue fehlgeschlagen: %s", esp_err_to_name(err));
@@ -221,11 +220,11 @@ static void on_state_change(app_state_t previous_state,
       ESP_LOGE(TAG, "wifi_manager_connect: %s", esp_err_to_name(connect_err));
     }
   }
-  if (previous_state == APP_STATE_SOFTAP_EINRICHTUNG &&
-      next_state == APP_STATE_WARTE_AUF_WIFI_CONFIG) {
+  if (APP_STATE_SOFTAP_EINRICHTUNG == previous_state &&
+      APP_STATE_WARTE_AUF_WIFI_CONFIG == next_state) {
     // nichts – SoftAP muss offen bleiben
   }
-  if (next_state == APP_STATE_BEREIT_ZUR_REGISTRIERUNG) {
+  if (APP_STATE_BEREIT_ZUR_REGISTRIERUNG == next_state) {
     if (NULL != s_provisioning_cleanup_task) {
       xTaskNotifyGive(
           s_provisioning_cleanup_task); // nur wecken, nicht ausführen
@@ -287,16 +286,12 @@ extern "C" void app_main(void) {
                                          // aktivem AP-Modus laufen
   }
 
-  // etwas warten bis WLAN steht
-  vTaskDelay(pdMS_TO_TICKS(5000));
   ESP_LOGI(TAG, "Buzzer init:");
   buzzer_init(GPIO_NUM_25);
   ESP_LOGI(TAG, "Create buzzer task:");
   xTaskCreate(buzzer_task, "buzzer", 4096, NULL, 4, NULL);
   xTaskCreate(button_task, "button", 4096, NULL, 4, NULL);
   epd_init();
-  ntp_init();
-  obtain_time();
   // Zeitzone setzen (Deutschland)
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
   tzset();

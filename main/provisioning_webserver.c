@@ -10,8 +10,8 @@
 #include "nvs_config.h"
 #include "sdkconfig.h"
 #include "wifi_manager.h"
-#include <cstdlib>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {

@@ -16,8 +16,8 @@
 
 static const char *TAG = "WIFI_MANAGER";
 
-static bool s_sta_credentials_available = false;
-static bool s_sta_has_ip = false;
+static volatile bool s_sta_credentials_available = false;
+static volatile bool s_sta_has_ip = false;
 static int s_retry_count = 0;
 
 #define WIFI_MAX_RETRIES 5

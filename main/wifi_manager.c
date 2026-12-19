@@ -8,6 +8,8 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_ip_addr.h"
+#include "esp_netif_types.h"
 #include "esp_wifi.h"
 #include "esp_wifi_types_generic.h"
 #include "lwip/ip_addr.h"
@@ -22,7 +24,7 @@ static int s_retry_count = 0;
 
 #define WIFI_MAX_RETRIES 5
 
-static void post_sm_event(app_event_type_t type) {
+static void post_state_machine_event(app_event_type_t type) {
   app_event_t ev = {
       .type = type,
   };
@@ -82,6 +84,7 @@ static esp_err_t apply_sta_config_from_nvs(void) {
 esp_err_t wifi_manager_connect(void) {
   esp_err_t apply_config_err = apply_sta_config_from_nvs();
   if (ESP_OK != apply_config_err) {
+    post_state_machine_event(APP_EVENT_WIFI_FAILED);
     return apply_config_err;
   }
   // Wenn schon verbunden(Reprovisioning): Erste trennen, damit neue
@@ -99,7 +102,7 @@ esp_err_t wifi_manager_connect(void) {
   esp_err_t connect_err = esp_wifi_connect();
   if (ESP_OK != connect_err) {
     ESP_LOGE(TAG, "esp_wifi_connect: %s", esp_err_to_name(connect_err));
-    post_sm_event(APP_EVENT_WIFI_FAILED);
+    post_state_machine_event(APP_EVENT_WIFI_FAILED);
     return connect_err;
   }
   return ESP_OK;
@@ -125,6 +128,34 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                       "(Pre-Connection oder keine Credentials)");
       }
       break;
+
+    case WIFI_EVENT_AP_STACONNECTED: {
+      const wifi_event_ap_staconnected_t *connected =
+          (const wifi_event_ap_staconnected_t *)event_data;
+      if (connected != NULL) {
+        ESP_LOGI(
+            TAG,
+            "Mit STA verbunden (aid %u) (mac %02x:%02x:%02x:%02x:%02x:%02x)",
+            connected->aid, connected->mac[0], connected->mac[1],
+            connected->mac[2], connected->mac[3], connected->mac[4],
+            connected->mac[5]);
+      }
+      break;
+    }
+
+    case WIFI_EVENT_AP_STADISCONNECTED: {
+      const wifi_event_ap_stadisconnected_t *disconnected =
+          (const wifi_event_ap_stadisconnected_t *)event_data;
+      if (disconnected != NULL) {
+        ESP_LOGI(
+            TAG,
+            "Von STA getrennt (reason %u) (mac %02x:%02x:%02x:%02x:%02x:%02x)",
+            disconnected->reason, disconnected->mac[0], disconnected->mac[1],
+            disconnected->mac[2], disconnected->mac[3], disconnected->mac[4],
+            disconnected->mac[5]);
+      }
+      break;
+    }
 
     case WIFI_EVENT_STA_CONNECTED: {
       const wifi_event_sta_connected_t *connected =
@@ -152,14 +183,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
           WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT == reason ||
           WIFI_REASON_NO_AP_FOUND == reason) {
         ESP_LOGE(TAG, "Verbindung endgueltig gescheitert (Grund=%u)", reason);
-        post_sm_event(APP_EVENT_WIFI_FAILED);
+        post_state_machine_event(APP_EVENT_WIFI_FAILED);
         break;
       }
 
       if (++s_retry_count > WIFI_MAX_RETRIES) {
         ESP_LOGE(TAG, "Max retries (%d) erreicht; gebe auf.", WIFI_MAX_RETRIES);
         s_retry_count = 0;
-        post_sm_event(APP_EVENT_WIFI_FAILED);
+        post_state_machine_event(APP_EVENT_WIFI_FAILED);
         break;
       }
 
@@ -178,18 +209,43 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     return;
   }
 
-  if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
-    s_sta_has_ip = true;
-    s_retry_count = 0;
-    const ip_event_got_ip_t *event = (const ip_event_got_ip_t *)event_data;
-    if (event != NULL) {
-      ESP_LOGI(TAG, "WLAN verbunden; IP=" IPSTR ", GW=" IPSTR,
-               IP2STR(&event->ip_info.ip), IP2STR(&event->ip_info.gw));
-    } else {
-      ESP_LOGI(TAG, "WLAN verbunden (IP erhalten)");
+  if (event_base == IP_EVENT) {
+    switch (event_id) {
+
+    case IP_EVENT_STA_GOT_IP: {
+      s_sta_has_ip = true;
+      s_retry_count = 0;
+      const ip_event_got_ip_t *event = (const ip_event_got_ip_t *)event_data;
+      if (event != NULL) {
+        ESP_LOGI(TAG, "WLAN verbunden; IP=" IPSTR ", GW=" IPSTR,
+                 IP2STR(&event->ip_info.ip), IP2STR(&event->ip_info.gw));
+      } else {
+        ESP_LOGI(TAG, "WLAN verbunden (IP erhalten)");
+      }
+      post_state_machine_event(APP_EVENT_WIFI_CONNECTED);
+      break;
     }
-    post_sm_event(APP_EVENT_WIFI_CONNECTED);
+
+    case IP_EVENT_AP_STAIPASSIGNED: {
+      const ip_event_ap_staipassigned_t *ip_event_ap_staipassigned =
+          (const ip_event_ap_staipassigned_t *)event_data;
+      if (ip_event_ap_staipassigned != NULL) {
+        ESP_LOGI(TAG,
+                 "IP assigned to STA (ip %d.%d.%d.%d) (mac "
+                 "%02x:%02x:%02x:%02x:%02x:%02x)",
+                 IP2STR(&ip_event_ap_staipassigned->ip),
+                 ip_event_ap_staipassigned->mac[0],
+                 ip_event_ap_staipassigned->mac[1],
+                 ip_event_ap_staipassigned->mac[2],
+                 ip_event_ap_staipassigned->mac[3],
+                 ip_event_ap_staipassigned->mac[4],
+                 ip_event_ap_staipassigned->mac[5]);
+      }
+      break;
+    }
+    }
   }
+  return;
 }
 
 void wifi_init(void) {
@@ -223,6 +279,8 @@ void wifi_init(void) {
       WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
       IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, NULL));
+  ESP_ERROR_CHECK(esp_event_handler_instance_register(
+      IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, &wifi_event_handler, NULL, NULL));
 
   if (pre_conn) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
@@ -231,7 +289,7 @@ void wifi_init(void) {
     esp_err_t config_err = softap_config_from_mac(&ap_cfg);
     if (config_err == ESP_OK) {
       ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
-      post_sm_event(APP_EVENT_SOFT_AP_STARTED);
+      post_state_machine_event(APP_EVENT_SOFT_AP_STARTED);
     } else {
       ESP_LOGE(TAG, "SoftAP-Konfiguration fehlgeschlagen: %s",
                esp_err_to_name(config_err));

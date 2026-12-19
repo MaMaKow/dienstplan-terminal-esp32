@@ -1,3 +1,4 @@
+#include "display_framebuffer.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -58,18 +59,26 @@ static void buzzer_task(void *pvParameters) {
     vTaskDelay(delay > 0 ? delay : 1);
   }
 }
-static void on_registration(const http_response_t *r, void *ctx) {
+static void on_registration(const http_response_t *response, void *ctx) {
   (void)ctx;
-
-  if (r->err != ESP_OK) {
+  app_event_t registration_event;
+  if (response->err != ESP_OK) {
     ESP_LOGE(TAG, "Geräteregistrierung fehlgeschlagen: %s",
-             esp_err_to_name(r->err));
-  } else if (r->status == 201) {
-    // Die Antwort enthält ein Claim-Token und darf nicht protokolliert werden.
-    ESP_LOGI(TAG, "Geräteregistrierung angelegt; Freigabe steht aus");
-  } else {
-    ESP_LOGE(TAG, "Geräteregistrierung abgelehnt: HTTP %d", r->status);
+             esp_err_to_name(response->err));
+    registration_event.type = APP_EVENT_REGISTRATION_REJECTED;
+    app_state_machine_post_event(&registration_event);
+    return;
   }
+  if (response->status != 201) {
+    ESP_LOGE(TAG, "Geräteregistrierung abgelehnt: HTTP %d", response->status);
+    registration_event.type = APP_EVENT_REGISTRATION_REJECTED;
+    app_state_machine_post_event(&registration_event);
+    return;
+  }
+  // Die Antwort enthält ein Claim-Token und darf nicht protokolliert werden.
+  ESP_LOGI(TAG, "Geräteregistrierung angelegt; Freigabe steht aus");
+  registration_event.type = APP_EVENT_REGISTRATION_REQUEST_SENT;
+  app_state_machine_post_event(&registration_event);
 }
 
 static void button_task(void *pvParameters) {
@@ -92,34 +101,6 @@ static void button_task(void *pvParameters) {
               .cb = on_token,
           };
            */
-          // @TODO: Die Registrierung könnte genau so gut ohne das Warten auf
-          // den Button beginnen. Dafür müsste dieser Code umziehen in den
-          // on_state_change Bereich. Zufallscode direkt in die Formatierung
-          // einbauen
-          char security_code[7]; // sechs Ziffern plus Nullterminator
-          for (int i = 0; i < 6; i++) {
-            security_code[i] = '0' + (esp_random() % 10);
-          }
-          security_code[6] = '\0';
-
-          // Request-Struktur initialisieren
-          http_request_t request = {
-              .path = "/v1/device-registrations",
-              .method = HTTP_METHOD_POST,
-              .content_type = "application/json",
-              .cb = on_registration,
-          };
-          uint8_t mac[6];
-          esp_wifi_get_mac(WIFI_IF_STA, mac);
-          snprintf(request.post_body, sizeof(request.post_body),
-                   "{\"device_name\":\"Dienstplan-Terminal-%02X%02X%02X\","
-                   "\"security_code\":\"%s\"}",
-                   mac[3], mac[4], mac[5], security_code);
-          esp_err_t err = http_manager_enqueue(&request, pdMS_TO_TICKS(5000));
-          if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Enqueue fehlgeschlagen: %s", esp_err_to_name(err));
-            buzzer_play(BUZZER_SOUND_FAILURE);
-          }
         }
       }
     }
@@ -139,7 +120,7 @@ static void ui_display_task(void *pvParameters) {
   while (true) {
     app_state_t state = app_state_machine_get_state();
 
-    if (state == APP_STATE_WARTE_AUF_WIFI_CONFIG) {
+    if (APP_STATE_WARTE_AUF_WIFI_CONFIG == state) {
       if (last_drawn_state != APP_STATE_WARTE_AUF_WIFI_CONFIG) {
         char ap_ssid[SOFTAP_SSID_BUF_SIZE] = {0};
         char ap_pass[SOFTAP_PASSPHRASE_BUF_SIZE] = {0};
@@ -160,7 +141,47 @@ static void ui_display_task(void *pvParameters) {
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
     }
-    if (state == APP_STATE_IDLE) {
+    if (APP_STATE_BEREIT_ZUR_REGISTRIERUNG == state) {
+      if (last_drawn_state != APP_STATE_BEREIT_ZUR_REGISTRIERUNG) {
+        epd_lock();
+        epd_clear(EPD_WHITE);
+        epd_draw_string(4, 8, "Mit Server verbunden", &Font12, EPD_BLACK);
+        epd_draw_string(4, 40, "Registrierung läuft …", &Font16, EPD_BLACK);
+        epd_display();
+        epd_unlock();
+        last_drawn_state = APP_STATE_BEREIT_ZUR_REGISTRIERUNG;
+      }
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
+    if (APP_STATE_REGISTRIERUNG_LAEUFT == state) {
+      if (last_drawn_state != APP_STATE_REGISTRIERUNG_LAEUFT) {
+        epd_lock();
+        epd_clear(EPD_WHITE);
+        epd_draw_string(4, 8, "Registrierung", &Font12, EPD_BLACK);
+        epd_draw_string(4, 40, "Anfrage läuft …", &Font16, EPD_BLACK);
+        epd_display();
+        epd_unlock();
+        last_drawn_state = APP_STATE_REGISTRIERUNG_LAEUFT;
+      }
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
+    if (APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND == state) {
+      if (APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND != last_drawn_state) {
+        epd_lock();
+        epd_clear(EPD_WHITE);
+        epd_draw_string(4, 8, "Registrierung", &Font12, EPD_BLACK);
+        epd_draw_string(4, 40, "Bitte Registrierung", &Font16, EPD_BLACK);
+        epd_draw_string(4, 60, "am Server bestätigen.", &Font16, EPD_BLACK);
+        epd_display();
+        epd_unlock();
+        last_drawn_state = APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND;
+      }
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
+    if (APP_STATE_IDLE == state) {
       esp_err_t err = nfc_reader_wait_for_uid(&event, pdMS_TO_TICKS(500));
       if (err == ESP_OK) {
         last_wait_error = ESP_OK;
@@ -225,19 +246,58 @@ static void on_state_change(app_state_t previous_state,
     // nichts – SoftAP muss offen bleiben
   }
   if (APP_STATE_BEREIT_ZUR_REGISTRIERUNG == next_state) {
+    char security_code[7]; // sechs Ziffern plus Nullterminator
+    for (int i = 0; i < 6; i++) {
+      security_code[i] = '0' + (esp_random() % 10);
+    }
+    security_code[6] = '\0';
+
+    // Request-Struktur initialisieren
+    http_request_t request = {
+        .path = "/v1/device-registrations",
+        .method = HTTP_METHOD_POST,
+        .content_type = "application/json",
+        .post_body = "",
+        .cb = on_registration,
+    };
+    uint8_t mac[6];
+    esp_wifi_get_mac(WIFI_IF_STA, mac);
+    snprintf(request.post_body, sizeof(request.post_body),
+             "{\"device_name\":\"Dienstplan-Terminal-%02X%02X%02X\","
+             "\"security_code\":\"%s\"}",
+             mac[3], mac[4], mac[5], security_code);
+    esp_err_t err = http_manager_enqueue(&request, pdMS_TO_TICKS(5000));
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Enqueue fehlgeschlagen: %s", esp_err_to_name(err));
+      app_event_t registration_failed_event = {
+          .type = APP_EVENT_REGISTRATION_REJECTED};
+      app_state_machine_post_event(&registration_failed_event);
+      buzzer_play(BUZZER_SOUND_FAILURE);
+    } else {
+
+      app_event_t registration_started_event = {
+          .type = APP_EVENT_REGISTRATION_STARTED};
+      app_state_machine_post_event(&registration_started_event);
+    }
+  }
+  if (APP_STATE_IDLE == next_state) {
+    // Wenn alles fertig ist, wird der Provisioning Webserver geschlossen.
     if (NULL != s_provisioning_cleanup_task) {
       xTaskNotifyGive(
           s_provisioning_cleanup_task); // nur wecken, nicht ausführen
     }
   }
 }
-
 /* ============================= */
 /*           MAIN                */
 /* ============================= */
 
 extern "C" void app_main(void) {
   ESP_LOGI(TAG, "App gestartet!");
+  esp_log_level_set("wifi", ESP_LOG_DEBUG);
+  esp_log_level_set("esp_netif_lwip", ESP_LOG_DEBUG);
+  esp_log_level_set("dhcpc", ESP_LOG_DEBUG);
+  esp_log_level_set("spi_master", ESP_LOG_WARN);
   app_state_machine_start(); // muss vor wifi_init() laufen
   esp_timer_create_args_t timer_args = {
       .callback = &on_timeout,

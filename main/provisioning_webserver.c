@@ -10,6 +10,7 @@
 #include "nvs_config.h"
 #include "sdkconfig.h"
 #include "wifi_manager.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,11 @@ extern const uint8_t portal_html_gz_start[] asm("_binary_portal_html_gz_start");
 extern const uint8_t portal_html_gz_end[] asm("_binary_portal_html_gz_end");
 static char s_portal_url[32] = {
     0}; // "http://255.255.255.255/" = 23 Zeichen + NUL
+
+static esp_err_t save_and_apply_server_url(const char *server_url) {
+  esp_err_t err = nvs_config_save_server_url(server_url);
+  return err;
+}
 
 static esp_err_t save_and_apply_credentials(const wifi_credentials_t *cred) {
   // NVS-API nimmt Strings – kein Struct nötig
@@ -71,6 +77,25 @@ static esp_err_t check_passphrase(const cJSON *json_passphrase) {
     return ESP_FAIL;
   }
   if (strlen(json_passphrase->valuestring) > 64) {
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
+
+static esp_err_t check_server_url(const cJSON *json_server_url) {
+  if (!cJSON_IsString(json_server_url)) {
+    return ESP_FAIL;
+  }
+  if (!json_server_url->valuestring) {
+    return ESP_FAIL;
+  }
+  if (strlen(json_server_url->valuestring) < 9) {
+    return ESP_FAIL;
+  }
+  if (strlen(json_server_url->valuestring) > NVS_CFG_SERVER_URL_MAX_LEN) {
+    return ESP_FAIL;
+  }
+  if (strncmp(json_server_url->valuestring, "https://", 8) != 0) {
     return ESP_FAIL;
   }
   return ESP_OK;
@@ -131,6 +156,7 @@ static esp_err_t save_post_handler(httpd_req_t *request) {
   body[received_bytes] = '\0';
 
   // 4) JSON parsen
+  char server_url[NVS_CFG_SERVER_URL_MAX_LEN + 1];
   wifi_credentials_t credentials = {0};
   cJSON *json_body = cJSON_Parse(body);
   free(body);
@@ -138,25 +164,51 @@ static esp_err_t save_post_handler(httpd_req_t *request) {
     return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "JSON ungültig");
   }
 
-  esp_err_t result = ESP_FAIL;
   const cJSON *json_ssid = cJSON_GetObjectItemCaseSensitive(json_body, "ssid");
+  const cJSON *json_server_url =
+      cJSON_GetObjectItemCaseSensitive(json_body, "server_url");
   const cJSON *json_passphrase =
       cJSON_GetObjectItemCaseSensitive(json_body, "passphrase");
   esp_err_t result_ssid = check_ssid(json_ssid);
   esp_err_t result_passphrase = check_passphrase(json_passphrase);
-  if (ESP_OK == result_ssid && ESP_OK == result_passphrase) {
-    strlcpy(credentials.ssid, json_ssid->valuestring, sizeof(credentials.ssid));
-    strlcpy(credentials.passphrase, json_passphrase->valuestring,
-            sizeof(credentials.passphrase));
-    result = save_and_apply_credentials(&credentials);
+  esp_err_t result_server_url = check_server_url(json_server_url);
+  bool url_ok = (ESP_OK == result_server_url);
+  bool wifi_ok = (ESP_OK == result_ssid && ESP_OK == result_passphrase);
+  if (!url_ok || !wifi_ok) {
+    cJSON_Delete(json_body);
+    return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                               "SSID/Passphrase/Server-URL ungueltig");
+  }
+  strlcpy(server_url, json_server_url->valuestring, sizeof(server_url));
+
+  strlcpy(credentials.ssid, json_ssid->valuestring, sizeof(credentials.ssid));
+  strlcpy(credentials.passphrase, json_passphrase->valuestring,
+          sizeof(credentials.passphrase));
+  // Sicherstellen, dass die Server URL immer mit / endet:
+  size_t server_url_len = strlen(server_url);
+  if (server_url_len > 0 && (server_url[server_url_len - 1]) != '/') {
+    if (server_url_len >= sizeof(server_url) - 1) {
+      // URL ist zu lang um den benötigten slash am Ende anzufügen.
+      cJSON_Delete(json_body);
+      return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                                 "Server-URL ist zu lang.");
+    }
+    server_url[server_url_len] = '/';
+    server_url[server_url_len + 1] = '\0';
+  }
+  if (ESP_OK != save_and_apply_server_url(server_url)) {
+    cJSON_Delete(json_body);
+    return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Server-URL speichern fehlgeschlagen");
+  }
+
+  if (ESP_OK != save_and_apply_credentials(&credentials)) {
+    cJSON_Delete(json_body);
+    return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Credentials speichern fehlgeschlagen");
   }
   cJSON_Delete(json_body); // The whole object and all of its components have to
                            // be deleted.
-  if (ESP_OK != result) {
-    return httpd_resp_send_err(
-        request, HTTPD_400_BAD_REQUEST,
-        "SSID/Passphrase ungueltig oder Speichern fehlgeschlagen");
-  }
 
   // 6) Erfolg an den Browser melden:
   httpd_resp_set_type(request, "text/plain");

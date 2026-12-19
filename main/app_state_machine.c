@@ -43,8 +43,6 @@ static const char *state_to_str(app_state_t state) {
     return "APP_STATE_BUCHUNG_ERFOLGREICH";
   case APP_STATE_BUCHUNG_ABGELEHNT:
     return "APP_STATE_BUCHUNG_ABGELEHNT";
-  case APP_STATE_FEHLER:
-    return "APP_STATE_FEHLER";
   default:
     return "APP_STATE_UNBEKANNT";
   }
@@ -165,7 +163,7 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       return apply_transition(APP_STATE_BEREIT_ZUR_REGISTRIERUNG, event->type);
     }
     if (event->type == APP_EVENT_WIFI_FAILED) {
-      return apply_transition(APP_STATE_FEHLER, event->type);
+      return apply_transition(APP_STATE_WARTE_AUF_WIFI_CONFIG, event->type);
     }
     return reject_transition(event->type,
                              "Event im State WLAN_VERBINDEN nicht erlaubt");
@@ -174,13 +172,19 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
     if (event->type == APP_EVENT_REGISTRATION_STARTED) {
       return apply_transition(APP_STATE_REGISTRIERUNG_LAEUFT, event->type);
     }
+    if (event->type == APP_EVENT_REGISTRATION_REJECTED) {
+      return apply_transition(APP_STATE_WARTE_AUF_WIFI_CONFIG, event->type);
+    }
     return reject_transition(
         event->type, "Event im State BEREIT_ZUR_REGISTRIERUNG nicht erlaubt");
 
   case APP_STATE_REGISTRIERUNG_LAEUFT:
-    if (event->type == APP_EVENT_REGISTRATION_STARTED) {
+    if (event->type == APP_EVENT_REGISTRATION_REQUEST_SENT) {
       return apply_transition(APP_STATE_REGISTRIERUNG_FREIGABE_AUSSTEHEND,
                               event->type);
+    }
+    if (event->type == APP_EVENT_REGISTRATION_REJECTED) {
+      return apply_transition(APP_STATE_BEREIT_ZUR_REGISTRIERUNG, event->type);
     }
     return reject_transition(
         event->type, "Event im State REGISTRIERUNG_LAEUFT nicht erlaubt");
@@ -190,14 +194,14 @@ esp_err_t app_state_machine_post_event(const app_event_t *event) {
       return apply_transition(APP_STATE_CREDENTIALS_SPEICHERN, event->type);
     }
     if (event->type == APP_EVENT_REGISTRATION_REJECTED) {
-      return apply_transition(APP_STATE_FEHLER, event->type);
+      return apply_transition(APP_STATE_BEREIT_ZUR_REGISTRIERUNG, event->type);
     }
     return reject_transition(
         event->type,
         "Event im State REGISTRIERUNG_FREIGABE_AUSSTEHEND nicht erlaubt");
 
   case APP_STATE_CREDENTIALS_SPEICHERN:
-    if (event->type == APP_EVENT_TOKEN_ACQUIRED) {
+    if (event->type == APP_EVENT_CREDENTIALS_SAVED) {
       return apply_transition(APP_STATE_TOKEN_ABRUFEN, event->type);
     }
     return reject_transition(

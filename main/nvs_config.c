@@ -1,15 +1,16 @@
 #include "nvs_config.h"
 
-#include <string.h>
 #include "esp_log.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include <string.h>
 
 static const char *TAG = "NVS_CONFIG";
 
 static const char *NVS_NS_WIFI = "wifi_cfg";
 static const char *NVS_KEY_SSID = "sta_ssid";
 static const char *NVS_KEY_PASS = "sta_pass";
+static const char *NVS_KEY_SERVER_URL = "server_url";
 
 static const char *NVS_NS_PROV = "prov_cfg";
 static const char *NVS_KEY_PROVISIONED = "provisioned";
@@ -19,7 +20,8 @@ static const char *NVS_KEY_CLIENT_ID = "client_id";
 static const char *NVS_KEY_CLIENT_SECRET = "client_secret";
 
 static esp_err_t read_str_or_empty(nvs_handle_t handle, const char *key,
-                                   char *dst, size_t dst_len, bool *out_exists) {
+                                   char *dst, size_t dst_len,
+                                   bool *out_exists) {
   if (dst == NULL || dst_len == 0) {
     return ESP_ERR_INVALID_ARG;
   }
@@ -40,7 +42,8 @@ static esp_err_t read_str_or_empty(nvs_handle_t handle, const char *key,
     return ESP_OK;
   }
   if (required_len > dst_len) {
-    ESP_LOGE(TAG, "NVS-Schluessel '%s' benoetigt %u Bytes, Puffer hat nur %u Bytes",
+    ESP_LOGE(TAG,
+             "NVS-Schluessel '%s' benoetigt %u Bytes, Puffer hat nur %u Bytes",
              key, (unsigned)required_len, (unsigned)dst_len);
     return ESP_ERR_NVS_INVALID_LENGTH;
   }
@@ -59,7 +62,8 @@ static esp_err_t read_str_or_empty(nvs_handle_t handle, const char *key,
 
 esp_err_t nvs_config_init(void) {
   esp_err_t err = nvs_flash_init();
-  if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+  if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
+      err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
     ESP_LOGW(TAG, "NVS wird neu initialisiert (%s)", esp_err_to_name(err));
     ESP_ERROR_CHECK(nvs_flash_erase());
     err = nvs_flash_init();
@@ -72,9 +76,46 @@ esp_err_t nvs_config_init(void) {
   return ESP_OK;
 }
 
-esp_err_t nvs_config_load_wifi_sta(char *ssid, size_t ssid_len,
-                                  char *password, size_t pass_len,
-                                  bool *out_found) {
+esp_err_t nvs_config_load_server_url(char *server_url, size_t server_url_len,
+                                     bool *out_found) {
+  if (server_url == NULL || server_url_len == 0 || out_found == NULL) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  server_url[0] = '\0';
+  *out_found = false;
+
+  nvs_handle_t handle;
+  esp_err_t err = nvs_open(NVS_NS_WIFI, NVS_READONLY, &handle);
+  if (err == ESP_ERR_NVS_NOT_FOUND) {
+    ESP_LOGI(TAG, "Noch keine Server URL Konfiguration im NVS vorhanden");
+    return ESP_OK;
+  }
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s", NVS_NS_WIFI,
+             esp_err_to_name(err));
+    return err;
+  }
+
+  bool has_server_url = false;
+  err = read_str_or_empty(handle, NVS_KEY_SERVER_URL, server_url,
+                          server_url_len, &has_server_url);
+
+  nvs_close(handle);
+
+  if (err != ESP_OK) {
+    server_url[0] = '\0';
+    return err;
+  }
+
+  *out_found = has_server_url;
+  ESP_LOGI(TAG, "Server URL-Konfiguration geladen: vorhanden=%s",
+           *out_found ? "ja" : "nein");
+  return ESP_OK;
+}
+
+esp_err_t nvs_config_load_wifi_sta(char *ssid, size_t ssid_len, char *password,
+                                   size_t pass_len, bool *out_found) {
   if (ssid == NULL || ssid_len == 0 || password == NULL || pass_len == 0 ||
       out_found == NULL) {
     return ESP_ERR_INVALID_ARG;
@@ -91,8 +132,8 @@ esp_err_t nvs_config_load_wifi_sta(char *ssid, size_t ssid_len,
     return ESP_OK;
   }
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s",
-             NVS_NS_WIFI, esp_err_to_name(err));
+    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s", NVS_NS_WIFI,
+             esp_err_to_name(err));
     return err;
   }
 
@@ -113,6 +154,43 @@ esp_err_t nvs_config_load_wifi_sta(char *ssid, size_t ssid_len,
   *out_found = has_ssid;
   ESP_LOGI(TAG, "WLAN-STA-Konfiguration geladen: vorhanden=%s",
            *out_found ? "ja" : "nein");
+  return ESP_OK;
+}
+
+esp_err_t nvs_config_save_server_url(const char *server_url) {
+  if (NULL == server_url) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  size_t url_len = strnlen(server_url, NVS_CFG_SERVER_URL_MAX_LEN + 1);
+
+  if (url_len > NVS_CFG_SERVER_URL_MAX_LEN) {
+    ESP_LOGE(TAG, "Ungueltige Server_URL-Laenge: %u", (unsigned)url_len);
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t handle;
+  esp_err_t err = nvs_open(NVS_NS_WIFI, NVS_READWRITE, &handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s' zum Schreiben: %s",
+             NVS_NS_WIFI, esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_str(handle, NVS_KEY_SERVER_URL, server_url);
+  if (err == ESP_OK) {
+    err = nvs_commit(handle);
+  }
+
+  nvs_close(handle);
+
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Speichern der Server-URL fehlgeschlagen: %s",
+             esp_err_to_name(err));
+    return err;
+  }
+
+  ESP_LOGI(TAG, "Server-URL '%s' im NVS gespeichert", server_url);
   return ESP_OK;
 }
 
@@ -157,7 +235,8 @@ esp_err_t nvs_config_save_wifi_sta(const char *ssid, const char *password) {
     return err;
   }
 
-  ESP_LOGI(TAG, "WLAN-STA-Zugangsdaten fuer SSID='%s' im NVS gespeichert", ssid);
+  ESP_LOGI(TAG, "WLAN-STA-Zugangsdaten fuer SSID='%s' im NVS gespeichert",
+           ssid);
   return ESP_OK;
 }
 
@@ -197,8 +276,8 @@ esp_err_t nvs_config_set_provisioned(bool provisioned) {
   nvs_handle_t handle;
   esp_err_t err = nvs_open(NVS_NS_PROV, NVS_READWRITE, &handle);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s",
-             NVS_NS_PROV, esp_err_to_name(err));
+    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s", NVS_NS_PROV,
+             esp_err_to_name(err));
     return err;
   }
 
@@ -247,7 +326,8 @@ esp_err_t nvs_config_is_provisioned(bool *out_provisioned) {
   return ESP_OK;
 }
 
-esp_err_t nvs_config_save_device_credentials(const nvs_cfg_device_credentials_t *creds) {
+esp_err_t
+nvs_config_save_device_credentials(const nvs_cfg_device_credentials_t *creds) {
   if (creds == NULL) {
     return ESP_ERR_INVALID_ARG;
   }
@@ -259,8 +339,8 @@ esp_err_t nvs_config_save_device_credentials(const nvs_cfg_device_credentials_t 
   nvs_handle_t handle;
   esp_err_t err = nvs_open(NVS_NS_PROV, NVS_READWRITE, &handle);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s",
-             NVS_NS_PROV, esp_err_to_name(err));
+    ESP_LOGE(TAG, "Fehler beim Oeffnen von Namespace '%s': %s", NVS_NS_PROV,
+             esp_err_to_name(err));
     return err;
   }
 
@@ -291,8 +371,9 @@ esp_err_t nvs_config_save_device_credentials(const nvs_cfg_device_credentials_t 
   return ESP_OK;
 }
 
-esp_err_t nvs_config_load_device_credentials(nvs_cfg_device_credentials_t *out_creds,
-                                           bool *out_found) {
+esp_err_t
+nvs_config_load_device_credentials(nvs_cfg_device_credentials_t *out_creds,
+                                   bool *out_found) {
   if (out_creds == NULL || out_found == NULL) {
     return ESP_ERR_INVALID_ARG;
   }
@@ -323,8 +404,9 @@ esp_err_t nvs_config_load_device_credentials(nvs_cfg_device_credentials_t *out_c
                             sizeof(out_creds->client_id), &has_client_id);
   }
   if (err == ESP_OK) {
-    err = read_str_or_empty(handle, NVS_KEY_CLIENT_SECRET, out_creds->client_secret,
-                            sizeof(out_creds->client_secret), &has_client_secret);
+    err = read_str_or_empty(
+        handle, NVS_KEY_CLIENT_SECRET, out_creds->client_secret,
+        sizeof(out_creds->client_secret), &has_client_secret);
   }
 
   nvs_close(handle);

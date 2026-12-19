@@ -140,6 +140,8 @@
     <input type="text" id="ssid" name="ssid" autocomplete="off" required>
     <label for="passphrase">Passphrase</label>
     <input type="password" id="passphrase" name="passphrase" required>
+    <label for="server_url">Server URL</label>
+    <input type="text" id="server_url" name="server_url" placeholder="https://www.martin-mandelkow.de/apotheke/dienstplan-test/" required>
     <button type="submit" id="btn">Verbinden</button>
   </form>
   <p id="status" role="status"></p>
@@ -155,7 +157,8 @@ document.getElementById('setup').addEventListener('submit', async (e) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ssid: document.getElementById('ssid').value,
-        passphrase: document.getElementById('passphrase').value
+        passphrase: document.getElementById('passphrase').value,
+        server_url: document.getElementById('server_url').value
       })
     });
     st.textContent = r.ok ? 'Gespeichert. Das Terminal startet neu …'

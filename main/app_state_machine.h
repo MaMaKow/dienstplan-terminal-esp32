@@ -22,7 +22,6 @@ typedef enum {
   APP_STATE_BUCHUNG_LAEUFT,                // Buchungsanfrage
   APP_STATE_BUCHUNG_ERFOLGREICH,           // Server bestätigt
   APP_STATE_BUCHUNG_ABGELEHNT,             // Server lehnt ab
-  APP_STATE_FEHLER,
 } app_state_t;
 
 typedef enum {

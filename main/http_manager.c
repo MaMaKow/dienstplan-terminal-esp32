@@ -6,6 +6,7 @@
 #include "lwip/sockets.h" // struct sockaddr_in, sockaddr_storage
 #include "nvs_config.h"
 
+#include <stddef.h>
 #include <string.h>
 #include <sys/param.h>
 
@@ -47,7 +48,8 @@ static void http_task(void *arg) {
   http_request_t request;
   static char s_base_url[NVS_CFG_SERVER_URL_MAX_LEN + 1];
   s_base_url[0] = '\0';
-  char full_url[NVS_CFG_SERVER_URL_MAX_LEN + 128];
+  char full_url[NVS_CFG_SERVER_URL_MAX_LEN +
+                sizeof(((http_request_t *)0)->path) + 2];
 
   while (true) {
     // Blockiert, bis ein Eintrag da ist: keine CPU-Last, kein Polling.
@@ -75,8 +77,24 @@ static void http_task(void *arg) {
         continue;
       }
     }
-    snprintf(full_url, sizeof(full_url), "%s%s", s_base_url,
-             request.path[0] == '/' ? request.path + 1 : request.path);
+
+    const char *path =
+        (request.path[0] == '/') ? request.path + 1 : request.path;
+    size_t base_len = strlen(s_base_url);
+    size_t path_len = strlen(path);
+    if (base_len + path_len + 1 > sizeof(full_url)) {
+      ESP_LOGE(TAG, "URL zu lang (%u + %u Bytes)", (unsigned)base_len,
+               (unsigned)path_len);
+      s_response.err = ESP_ERR_INVALID_SIZE;
+      if (NULL != request.cb) {
+        request.cb(&s_response, request.cb_ctx);
+      }
+      continue;
+    }
+
+    memcpy(full_url, s_base_url, base_len);
+    memcpy(full_url + base_len, path, path_len + 1); // inkl. '\0'
+
     esp_http_client_set_url(s_client, full_url);
     esp_http_client_set_method(s_client, request.method);
     if (request.post_body[0] != '\0') {

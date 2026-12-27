@@ -259,6 +259,7 @@ static void on_state_change(app_state_t previous_state,
         .content_type = "application/json",
         .post_body = "",
         .cb = on_registration,
+        .cb_ctx = NULL,
     };
     uint8_t mac[6];
     esp_wifi_get_mac(WIFI_IF_STA, mac);
